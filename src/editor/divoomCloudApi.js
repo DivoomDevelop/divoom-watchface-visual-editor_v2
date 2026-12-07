@@ -2,6 +2,8 @@ import { buildDivoomLanEnvelope } from "./divoomLanJson.js";
 
 /** 与固件 `DIVOOM_SERVER_HTTP_CHINA_URL` 一致（表盘商店 JSON API）。 */
 export const DIVOOM_CHINA_API_BASE = "https://appchina.divoom-gz.com:9506";
+const DIVOOM_CHINA_REVIEW_API_BASE = "https://appchina.divoom-gz.com";
+const REVIEW_COMMANDS = new Set(["Channel/GetDeviceClockInfo", "Channel/GetUserClockReview"]);
 
 /**
  * 浏览器经 Vite `/divoom-china-api` 代理，避免 CORS；代理目标可用 `DIVOOM_CHINA_API_TARGET` 覆盖（部分环境 HTTPS 握手失败时可改为 http）。
@@ -12,10 +14,11 @@ export function resolveChinaStoreApiUrl(command) {
   const useProxy =
     typeof import.meta !== "undefined" &&
     import.meta.env?.VITE_DIVOOM_CHINA_DIRECT !== "1";
+  const review = REVIEW_COMMANDS.has(cmd);
   if (useProxy) {
-    return `/divoom-china-api/${cmd}`;
+    return `/${review ? "divoom-china-review-api" : "divoom-china-api"}/${cmd}`;
   }
-  return `${DIVOOM_CHINA_API_BASE.replace(/\/$/, "")}/${cmd}`;
+  return `${review ? DIVOOM_CHINA_REVIEW_API_BASE : DIVOOM_CHINA_API_BASE}/${cmd}`;
 }
 
 /**
@@ -34,7 +37,8 @@ export function createDivoomChinaStoreJson(getDeviceId) {
       res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json;charset=UTF-8" },
-        body: JSON.stringify(envelope)
+        body: JSON.stringify(envelope),
+        signal: REVIEW_COMMANDS.has(command) ? AbortSignal.timeout(12000) : undefined
       });
     } catch (e) {
       throw new Error(`store API network error: ${e?.message || e}`);

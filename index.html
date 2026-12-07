@@ -17,6 +17,12 @@
     </div>
   </div>
 
+  <section id="desktop-update-banner" class="desktop-update-banner" hidden>
+    <p id="desktop-update-status" role="status"></p>
+    <button id="desktop-update-apply" type="button" class="btn-primary" hidden></button>
+    <button id="desktop-update-dismiss" type="button" class="btn-ghost" hidden></button>
+  </section>
+
   <header class="topbar">
     <div class="title-wrap">
       <h1 id="app-title">TimeFrame Studio</h1>
@@ -36,6 +42,7 @@
         <button id="btn-lan-copy-debug" type="button" class="btn-ghost btn-lan"></button>
         <button id="btn-lan-create-on-device" type="button" class="btn-ghost btn-lan"></button>
         <button id="btn-lan-apply-config" type="button" class="btn-lan" disabled></button>
+        <button id="btn-lan-review-history" type="button" class="btn-ghost btn-lan" disabled></button>
         <button id="btn-lan-show-current-clock" type="button" class="btn-lan" hidden></button>
         <button id="btn-view-pending-fonts" type="button" class="btn-ghost btn-view-pending-fonts" hidden></button>
         <button id="btn-sync-fonts" type="button" class="btn-ghost btn-sync-fonts"></button>
@@ -45,6 +52,7 @@
         <select id="select-lang"></select>
       </label>
       <span id="admin-mode-badge" class="admin-mode-badge" hidden aria-live="polite"></span>
+      <button id="desktop-update-check" type="button" class="btn-ghost" hidden></button>
       <button id="btn-about" type="button" class="btn-ghost btn-about"></button>
     </div>
   </header>
@@ -161,10 +169,25 @@
     </div>
   </dialog>
 
-  <dialog id="lan-create-dialog" class="lan-dialog">
-    <form id="lan-create-form">
+  <dialog id="lan-create-dialog" class="lan-dialog lan-submission-dialog" aria-labelledby="lan-create-title">
+    <form id="lan-create-form" novalidate>
       <h3 id="lan-create-title" class="lan-dialog-title"></h3>
       <p id="lan-create-body" class="lan-dialog-body"></p>
+      <label id="lan-share-option" class="lan-share-option">
+        <input id="lan-share-public" type="checkbox" aria-describedby="lan-share-note" />
+        <span id="lan-share-public-label"></span>
+      </label>
+      <p id="lan-share-note" class="lan-share-note" aria-live="polite"></p>
+      <label id="lan-share-preview-field" class="lan-dialog-field" hidden>
+        <span id="lan-share-preview-label"></span>
+        <input id="lan-share-preview" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="lan-share-preview-note" />
+        <span id="lan-share-preview-note" class="lan-share-note"></span>
+      </label>
+      <label id="lan-share-message-field" class="lan-dialog-field" hidden>
+        <span id="lan-share-message-label"></span>
+        <textarea id="lan-share-message" rows="3" maxlength="500" spellcheck="true"></textarea>
+      </label>
+      <p id="lan-share-error" class="lan-dialog-error" role="alert" hidden></p>
       <div class="lan-dialog-actions">
         <button type="button" id="lan-create-cancel" class="btn-ghost"></button>
         <button type="submit" id="lan-create-submit" class="btn-primary"></button>
@@ -172,10 +195,32 @@
     </form>
   </dialog>
 
+  <dialog id="lan-review-dialog" class="lan-dialog lan-review-dialog" aria-labelledby="lan-review-title">
+    <div class="lan-review-inner">
+      <h3 id="lan-review-title" class="lan-dialog-title"></h3>
+      <label class="lan-dialog-field">
+        <span id="lan-review-clock-label"></span>
+        <select id="lan-review-clock" disabled></select>
+      </label>
+      <dl class="lan-review-status-row">
+        <dt id="lan-review-status-label"></dt>
+        <dd id="lan-review-status" aria-live="polite"></dd>
+      </dl>
+      <ol id="lan-review-records" class="lan-review-records" aria-live="polite"></ol>
+      <p id="lan-review-feedback" class="lan-share-note" role="status"></p>
+      <div class="lan-dialog-actions">
+        <button id="lan-review-refresh" type="button" class="btn-ghost"></button>
+        <button id="lan-review-edit" type="button" class="btn-primary" disabled></button>
+        <button id="lan-review-close" type="button" class="btn-ghost"></button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="lan-message-dialog" class="lan-dialog lan-message-dialog" aria-labelledby="lan-message-dialog-body">
     <div class="lan-message-dialog__inner">
       <p id="lan-message-dialog-body" class="lan-message-dialog__body" role="status"></p>
       <div class="lan-dialog-actions lan-message-dialog__actions">
+        <button type="button" id="lan-message-dialog-copy" class="btn-ghost" hidden></button>
         <button type="button" id="lan-message-dialog-ok" class="btn-primary"></button>
       </div>
     </div>

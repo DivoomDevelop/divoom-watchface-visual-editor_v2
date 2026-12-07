@@ -1,5 +1,6 @@
 const path = require("node:path");
-const { app, BrowserWindow, net, protocol } = require("electron");
+const { app, BrowserWindow, clipboard, ipcMain, net, protocol, shell } = require("electron");
+const { bindDesktopUpdates } = require("./updates.cjs");
 const { APP_ORIGIN, handleAppRequest } = require("./routes.cjs");
 const smokeTest = app.commandLine.hasSwitch("desktop-smoke");
 if (smokeTest) {
@@ -28,6 +29,7 @@ function createWindow() {
     icon: path.join(__dirname, "../build/icon.png"),
     show: false,
     webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -59,6 +61,16 @@ if (hasInstanceLock) {
       session.defaultSession.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*"] }, (_details, done) => done({ cancel: true }));
     }
     protocol.handle("timeframe", (request) => handleAppRequest(request, { bundleRoot, assetRoot, net }));
+    ipcMain.handle("desktop-clipboard:write-text", (event, text) => {
+      if (event.sender !== mainWindow?.webContents || event.senderFrame?.parent ||
+          !event.senderFrame?.url.startsWith(`${APP_ORIGIN}/`) || typeof text !== "string") {
+        throw new Error("Invalid desktop clipboard request");
+      }
+      clipboard.writeText(text);
+    });
+    bindDesktopUpdates({ app, ipcMain, shell, origin: APP_ORIGIN, getWindow: () => mainWindow,
+      fetch: (url, options) => net.fetch(url, options), autoCheck: !smokeTest,
+      repository: "DivoomDevelop/divoom-watchface-visual-editor_v2", productPrefix: "TimeFrame-Watchface-Editor-" });
     createWindow();
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

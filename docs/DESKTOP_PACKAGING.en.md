@@ -2,6 +2,10 @@
 
 The desktop runtime and packaging follow the AstroToo editor. Product identity, the `timeframe://app` origin, 800×1280 canvas, 128 template element slots, firmware protocol, and all bundled data belong to TimeFrame. The two apps have separate installation identities and user-data directories and can coexist.
 
+## In-app updates
+
+The desktop editor checks the TimeFrame GitHub Releases repository at startup. When a newer installer is available, the main window shows the version and update button. Windows verifies the installer before starting the upgrade. On macOS, the banner opens the corresponding release download page.
+
 ## Local builds
 
 Install Node.js 24 and run `npm ci`. Users of the finished installer do not need development tools.

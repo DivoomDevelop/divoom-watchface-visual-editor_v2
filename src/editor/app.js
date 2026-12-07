@@ -1,4 +1,5 @@
 import { APP_BUILD_NUMBER } from "./appVersion.js";
+import { wireDesktopUpdateUi } from "./desktopUpdateUi.js";
 import { setTemplateThumbnail } from "./templateThumbnail.js";
 import {
   LANGUAGE_OPTIONS,
@@ -24,6 +25,7 @@ import { resolveCdnFetchUrl } from "./cdnAssets.js";
 import { isDevSyncApiAvailable, saveClassifyCacheViaApi } from "./devSyncApi.js";
 import { createDivoomChinaStoreJson } from "./divoomCloudApi.js";
 import { buildDivoomLanEnvelope } from "./divoomLanJson.js";
+import { clockReviewStatusKey, deviceClockId, isReviewClockId, reviewClocks, reviewMessages } from "./clockReview.js";
 import {
   downloadSelectedFontsToLocal,
   scanPendingFontsFromStore
@@ -59,6 +61,7 @@ const ADMIN_GATE_PASSWORD = "Divoom~!@#";
 
 const LAN_DEVICE_HARDWARE_WHITELIST = new Set([500, 510, 511, 512]);
 const LAN_DEVICE_HTTP_PORT = 9000;
+const USER_CREATIONS_CLASSIFY_ID = 62;
 /** 与固件 /create_local_clock、/patch_local_clock 第二段约定一致（参见 LAN Quick Reference：tarball 内 clock_bg.*）。 */
 const LAN_MULTIPART_DIAL_FILENAME = "clock_bg.jpg";
 /** 第二段为 gzip tar（内含 clock_bg.* 与 ItemList image_addr 叶子），与 `DialAssets: bundle` 对应。 */
@@ -2103,9 +2106,34 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     lanCreateCancel: byId("lan-create-cancel"),
     lanCreateSubmit: byId("lan-create-submit"),
     lanCreateTitle: byId("lan-create-title"),
+    lanShareOption: byId("lan-share-option"),
+    lanSharePublic: byId("lan-share-public"),
+    lanSharePublicLabel: byId("lan-share-public-label"),
+    lanShareNote: byId("lan-share-note"),
+    lanSharePreviewField: byId("lan-share-preview-field"),
+    lanSharePreviewLabel: byId("lan-share-preview-label"),
+    lanSharePreview: byId("lan-share-preview"),
+    lanSharePreviewNote: byId("lan-share-preview-note"),
+    lanShareMessageField: byId("lan-share-message-field"),
+    lanShareMessage: byId("lan-share-message"),
+    lanShareMessageLabel: byId("lan-share-message-label"),
+    lanShareError: byId("lan-share-error"),
+    btnLanReviewHistory: byId("btn-lan-review-history"),
+    lanReviewDialog: byId("lan-review-dialog"),
+    lanReviewTitle: byId("lan-review-title"),
+    lanReviewClock: byId("lan-review-clock"),
+    lanReviewClockLabel: byId("lan-review-clock-label"),
+    lanReviewStatusLabel: byId("lan-review-status-label"),
+    lanReviewStatus: byId("lan-review-status"),
+    lanReviewRecords: byId("lan-review-records"),
+    lanReviewFeedback: byId("lan-review-feedback"),
+    lanReviewRefresh: byId("lan-review-refresh"),
+    lanReviewEdit: byId("lan-review-edit"),
+    lanReviewClose: byId("lan-review-close"),
     lanMessageDialog: byId("lan-message-dialog"),
     lanMessageDialogBody: byId("lan-message-dialog-body"),
     lanMessageDialogOk: byId("lan-message-dialog-ok"),
+    lanMessageDialogCopy: byId("lan-message-dialog-copy"),
     localSaveNamedDialog: byId("local-save-named-dialog"),
     localSaveNamedTitle: byId("local-save-named-title"),
     localSaveNamedBody: byId("local-save-named-body"),
@@ -2209,8 +2237,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   const photoAlbumPreviewItemState = new WeakMap();
 
   let lanBaselineSignature = "";
-  /** 上次 captureLanBaseline 时的背景名，用于在 PATCH 时判断 dial 底图是否需要重传。 */
-  let lanBaselineBgName = "";
+  let lanBaselineBackground = null;
+  let nextLanBackgroundKey = 0;
+  const lanBackgroundKeys = new WeakMap();
 
   /**
    * 设备 PATCH（`wf_apply_item_patch` in `divoom_watchface_local_api.c`）允许按字段级补丁的列表。
@@ -2236,6 +2265,12 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
   /** 「我的设计」当前条目 id（空 = 未绑定已命名保存） */
   let activeLocalWatchfaceId = "";
+  let activeDeviceClockIds = {};
+  let unboundLegacyClockId = 0;
+  let lanSubmitBusy = false;
+  let lanSubmission = null;
+  let lanReviewView = null;
+  let lanReviewRevision = null;
   /** 判断相对上次保存/加载是否有修改（含未命名草稿） */
   let workspaceBaselineSig = "";
   let namingPromptDismissed = false;
@@ -2568,7 +2603,10 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     refreshSidebarBrowseChrome();
   }
 
+  let refreshDesktopUpdateUi = () => {};
+
   function refreshAboutDialogsI18n() {
+    refreshDesktopUpdateUi();
     if (dom.aboutTitle) setNodeText(dom.aboutTitle, t("about.title"));
     if (dom.aboutIntro) setNodeText(dom.aboutIntro, t("about.intro"));
     if (dom.aboutDblhint) setNodeText(dom.aboutDblhint, t("about.dblhint"));
@@ -2713,10 +2751,21 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     if (dom.btnLanShowCurrentClockOnDevice)
       setNodeText(dom.btnLanShowCurrentClockOnDevice, t("ui.btn.lanShowCurrentClockOnDevice"));
     if (dom.btnLanCreateOnDevice) setNodeText(dom.btnLanCreateOnDevice, t("ui.btn.lanCreate"));
+    setNodeText(dom.btnLanReviewHistory, t("ui.btn.lanReviewHistory"));
+    setNodeText(dom.lanSharePublicLabel, t("lan.share.checkbox"));
+    setNodeText(dom.lanShareMessageLabel, t("lan.share.message"));
+    setNodeText(dom.lanSharePreviewLabel, t("lan.share.preview"));
+    setNodeText(dom.lanReviewTitle, t("lan.review.title"));
+    setNodeText(dom.lanReviewClockLabel, t("lan.review.clock"));
+    setNodeText(dom.lanReviewStatusLabel, t("lan.review.status"));
+    setNodeText(dom.lanReviewRefresh, t("lan.review.refresh"));
+    setNodeText(dom.lanReviewEdit, t("lan.review.edit"));
+    setNodeText(dom.lanReviewClose, t("lan.review.close"));
     if (dom.lanCreateTitle) setNodeText(dom.lanCreateTitle, t("lan.dialog.confirmCreateTitle"));
     if (dom.lanCreateCancel) setNodeText(dom.lanCreateCancel, t("lan.dialog.cancel"));
     if (dom.lanCreateSubmit) setNodeText(dom.lanCreateSubmit, t("lan.dialog.submit"));
     if (dom.lanMessageDialogOk) setNodeText(dom.lanMessageDialogOk, t("lan.dialog.ok"));
+    setNodeText(dom.lanMessageDialogCopy, t("lan.assets.copy"));
 
     setNodeText(dom.btnAddItem, t("ui.btn.add"));
     setNodeText(dom.btnDupItem, t("ui.btn.dup"));
@@ -3106,11 +3155,13 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         ItemList: state.config.ItemList.map((item) => ({ ...item })),
         ItemIdList: [...state.config.ItemIdList]
       };
+      const background = state.backgroundImage;
+      if (background && !lanBackgroundKeys.has(background)) lanBackgroundKeys.set(background, ++nextLanBackgroundKey);
       return JSON.stringify({
         cfg,
         previewW: state.width,
         previewH: state.height,
-        bgKey: state.backgroundName || "",
+        bgKey: background ? lanBackgroundKeys.get(background) : 0,
         previewOverrides
       });
     } catch {
@@ -3120,13 +3171,12 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
   function captureLanBaseline() {
     lanBaselineSignature = getLanDirtySnapshot();
-    lanBaselineBgName = String(state.backgroundName || "");
+    lanBaselineBackground = state.backgroundImage;
     refreshLanActionButtons();
   }
 
-  /** 用户是否在自上次 baseline 后换过 dial 底图（按 `state.backgroundName` 比对）。 */
   function isLanBackgroundDirtyAgainstBaseline() {
-    return String(state.backgroundName || "") !== String(lanBaselineBgName || "");
+    return state.backgroundImage !== lanBaselineBackground;
   }
 
   /** 顶部下拉是否已选具体设备（`value=""` 占位符视为未选）。 */
@@ -3139,7 +3189,12 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     const createBtn = dom.btnLanCreateOnDevice;
     const showClockBtn = dom.btnLanShowCurrentClockOnDevice;
     const hasClockId = toNum(state.config?.ClockId, 0) > 0;
-    const hasLanDevice = isLanDeviceSelectedInUi();
+    const hasLanDevice = isLanDeviceSelectedInUi() && !lanSubmitBusy;
+    const revising = Boolean(currentLanReviewRevision());
+    if (dom.btnLanReviewHistory) {
+      dom.btnLanReviewHistory.disabled = !hasLanDevice || sidebarBrowseMode === "template";
+    }
+    setNodeText(applyBtn, t(revising ? "lan.review.submit" : "ui.btn.lanApplyWatchfaceConfig"));
     if (sidebarBrowseMode === "template") {
       if (applyBtn) applyBtn.disabled = true;
       if (createBtn) createBtn.disabled = true;
@@ -3156,7 +3211,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       return;
     }
     const dirty = getLanDirtySnapshot() !== lanBaselineSignature;
-    if (applyBtn) applyBtn.disabled = !hasClockId || !dirty;
+    if (applyBtn) applyBtn.disabled = !hasClockId || (!dirty && !revising);
     if (createBtn) createBtn.disabled = hasClockId;
     if (showClockBtn) {
       showClockBtn.hidden = !hasClockId;
@@ -3407,6 +3462,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       name: nm,
       updatedAt: Date.now(),
       config: JSON.parse(JSON.stringify(state.config)),
+      deviceClockIds: { ...activeDeviceClockIds },
+      unboundLegacyClockId,
+      cloudAssets: existing?.cloudAssets || false,
       backgroundDataUrl: bgUrl,
       thumbnailDataUrl: captureWorkspaceThumbnail() || existing?.thumbnailDataUrl || "",
       backgroundName: state.backgroundName || "",
@@ -3439,6 +3497,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     }
     const id = newWatchfaceId();
     activeLocalWatchfaceId = id;
+    activeDeviceClockIds = {};
+    unboundLegacyClockId = 0;
+    lanReviewRevision = null;
     state.config.ClockId = 0;
     state.config.NameCn = nm;
     state.config.NameEn = nm;
@@ -3689,6 +3750,11 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
   async function restoreWorkspaceFromRecord(rec) {
     applyConfig(rec.config, t("localWatch.loaded", { name: rec.name }));
+    activeDeviceClockIds = { ...(rec.deviceClockIds || {}) };
+    unboundLegacyClockId = Object.keys(activeDeviceClockIds).length
+      ? 0
+      : toNum(rec.unboundLegacyClockId || rec.config?.ClockId, 0);
+    syncLanClockBinding();
     let packId = resolveTemplate29PackClockId(state.config);
     if (packId <= 0 && rec.templateActiveClockId != null) {
       const fid = toNum(rec.templateActiveClockId, 0);
@@ -3752,6 +3818,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       }
     }
 
+    if (rec.cloudAssets) await restoreCloudReviewAssets();
     rebuildItemEditor();
     renderWatchface();
     applyCanvasZoom();
@@ -3992,7 +4059,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
   const divoomStoreJson = createDivoomChinaStoreJson(resolveStoreApiDeviceId);
 
-  async function divoomJson(command, payload = {}) {
+  async function divoomJson(command, payload = {}, signal) {
     const envelope = buildDivoomLanEnvelope(command, payload, resolveSelectedLanDeviceId);
     if (!envelope.DeviceId) {
       throw new Error(t("lan.err.noDeviceId"));
@@ -4004,7 +4071,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       res = await fetch(url, buildLanFetchOptions({
         method: "POST",
         headers: { "Content-Type": "application/json;charset=UTF-8" },
-        body
+        body,
+        signal
       }));
     } catch (e) {
       throw new Error(t("lan.err.network", { message: errorToText(e) }));
@@ -4972,31 +5040,33 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     }
   }
 
-  /**
-   * 设备 PATCH 会整表替换 ItemList；编辑器里常见 `image_addr` 仍是叶子名（模板 `.bin` 或用户选图），
-   * 而设备侧已是上传后的 http(s) URL。multipart 第二段只刷新 dial / bundle，不会逐个修元素 URL，
-   * 故下发前用 GetLocalClockInfo 把「设备已托管的 URL」合并回来，避免只改字体却把图元引用破坏。
-   *
-   * 例外：编辑器内存里已加载到该项资源字节（`getLocalDispAsset(it).objectUrl`），说明会随 tar 上传，
-   * 必须保留编辑器侧的叶子名以与 tar 内文件名对齐——无论是用户选图还是模板预载。
-   */
-  function mergeItemListImageAddrForLanPatch(editorItems, deviceItems) {
-    if (!Array.isArray(editorItems)) return editorItems;
-    if (!Array.isArray(deviceItems) || deviceItems.length === 0) return editorItems;
-    const n = Math.min(editorItems.length, deviceItems.length);
-    return editorItems.map((ed, idx) => {
-      const merged = { ...ed };
-      if (idx >= n) return merged;
-      const willBundleLeaf = !!getLocalDispAsset(ed)?.objectUrl;
-      if (willBundleLeaf) return merged;
-      const dev = deviceItems[idx];
-      const edImg = String(merged.image_addr ?? "").trim();
-      const devImg = String(dev?.image_addr ?? dev?.img_addr ?? "").trim();
-      const editorLocalLeaf = edImg.length > 0 && !/^https?:\/\//i.test(edImg);
-      const deviceHosted = /^https?:\/\//i.test(devImg);
-      if (editorLocalLeaf && deviceHosted) merged.image_addr = devImg;
-      return merged;
+  function isLanHostedAsset(address) {
+    return /^https?:\/\//i.test(address) || isServerWatchfaceAsset(address);
+  }
+
+  function mergeItemListImageAddrForLanPatch(editorItems, deviceItems, bundledLeaves) {
+    const byId = new Map();
+    for (const item of deviceItems) {
+      const id = item.item_id;
+      if (id) byId.set(id, byId.has(id) ? null : item);
+    }
+    const missing = [];
+    const items = editorItems.map((item, index) => {
+      const address = String(item.image_addr || "").trim();
+      if (!address || isLanHostedAsset(address) || bundledLeaves.has(basename(address))) return item;
+      const previous = byId.get(item.item_id);
+      const deviceAddress = String(previous?.image_addr || "").trim();
+      const sameSlot = (other) => toNum(other?.disp, -1) === toNum(item.disp, -2);
+      if ((deviceAddress === "UserDefine" && sameSlot(previous)) ||
+          (address === "UserDefine" && deviceItems.some((other) => other.image_addr === address && sameSlot(other)))) {
+        return { ...item, image_addr: deviceAddress };
+      }
+      if (isLanHostedAsset(deviceAddress)) return { ...item, image_addr: deviceAddress };
+      missing.push({ index, name: basename(address), reason: t("lan.assets.localMissing") });
+      return item;
     });
+    if (missing.length) throw new LanAssetCheckError(missing);
+    return items;
   }
 
   async function fetchLanEditableClockItemsOrThrow(clockPayload) {
@@ -5069,8 +5139,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       patch.bundle_image = edLeaf;
       patch.image_addr = edLeaf;
     } else {
-      const editorIsHttpUrl = /^https?:\/\//i.test(edImg);
-      if (editorIsHttpUrl && edImg !== devImg) {
+      if (isLanHostedAsset(edImg) && edImg !== devImg) {
         patch.image_addr = edImg;
       } else if (edImg.length === 0 && devImg.length > 0) {
         patch.image_addr = "";
@@ -5082,21 +5151,23 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
   /**
    * 计算用于 `Device/PatchLocalClockInfo` 的 `ItemPatchList`。
-   * 长度不一致（用户增删项）时返回 `lengthMismatch=true`，外层应回退到整表替换。
+   * 图层变化或顺序不一致时返回 `replaceItems=true`，外层整表替换。
    */
   function computeLanItemPatchList(editorItems, deviceItems, leafMap) {
     if (!Array.isArray(editorItems) || !Array.isArray(deviceItems)) {
-      return { patches: [], lengthMismatch: true };
+      return { patches: [], replaceItems: true };
     }
-    if (editorItems.length !== deviceItems.length) {
-      return { patches: [], lengthMismatch: true };
+    if (editorItems.length !== deviceItems.length ||
+        editorItems.some((item, index) => item.item_id && deviceItems[index].item_id &&
+          item.item_id !== deviceItems[index].item_id)) {
+      return { patches: [], replaceItems: true };
     }
     const patches = [];
     for (let i = 0; i < editorItems.length; i++) {
       const patch = computeSingleItemPatch(editorItems[i], deviceItems[i], leafMap);
       if (patch) patches.push({ index: i, patch });
     }
-    return { patches, lengthMismatch: false };
+    return { patches, replaceItems: false };
   }
 
   function buildCreateClockMetadata(clockName) {
@@ -5109,7 +5180,6 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       NameCn: name,
       NameEn: name,
       ClockId: 0,
-      ItemList: state.config.ItemList.map((item) => ({ ...item })),
       ItemIdList: [...state.config.ItemIdList]
     };
   }
@@ -5152,18 +5222,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     return renderDialBackgroundJpegBlobAtQuality(0.3);
   }
 
-  /**
-   * 收集所有「需要随表盘上传」的元素图叶子名（`ItemList[i].image_addr` 非空且非 http URL）。
-   *
-   * 设计要点（与设备固件解析一致）：
-   *  - 设备通过 `wf_bundle_find_clock_bg` 等流程从 tar 内按叶子名读元素文件；JSON 里 `image_addr`
-   *    必须与 tar 内文件名一一对应。
-   *  - 不区分模板预载（`loadLocalAssetFromUrl`，`fromLocalPick=false`）还是用户本机选图：
-   *    只要编辑器在内存里加载到了字节并且 `image_addr` 是个本地叶子名，就必须打进 tar，
-   *    否则下发后设备拿不到 `.bin` 资源。
-   *  - 跳过 `clock_bg.*`：dial 主图固定为 tar 内 `clock_bg.jpg`，由我们另行写入。
-   *  - 跳过 http(s) URL：那是设备已托管的资源，无需重新上传。
-   */
+  /** 整表 PATCH 时收集编辑器持有的本地元素图，设备托管的引用由 PATCH 合并逻辑保留。 */
   function collectLanBundlableDispAssetLeaves() {
     const byLeaf = new Map();
     for (const item of state.config.ItemList || []) {
@@ -5174,7 +5233,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       if (!leaf) continue;
       if (/^clock_bg\.(jpe?g|webp)$/i.test(leaf)) continue;
       const asset = getLocalDispAsset(item);
-      if (!asset?.objectUrl) continue;
+      if (!asset?.objectUrl || asset.fromCloud) continue;
       if (!byLeaf.has(leaf)) byLeaf.set(leaf, asset);
     }
     return byLeaf;
@@ -5310,19 +5369,15 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
    * - JPEG/WEBP/PNG：原字节直通，保留原叶子名（与 ItemList.image_addr 对齐）。
    * - 其它格式（如 BMP/TIFF/ICO/GIF 等）才走 canvas 转码到 JPEG 兜底。
    */
-  async function ensureBundleSlotBytesAreSupported(srcBytes, asset, leaf) {
+  async function ensureBundleSlotBytesAreSupported(srcBytes, mimeType, leaf) {
     if (isBundleSlotSupportedBytes(srcBytes)) return srcBytes;
-    try {
-      const transcoded = await encodeBytesToJpegForBundle(srcBytes, asset?.mimeType || "");
-      if (isLanVerboseDebug()) {
-        fontStore.log(
-          `[LAN bundle] transcoded ${leaf} → JPEG (was ${asset?.mimeType || "?"}, ${srcBytes.length}B → ${transcoded.length}B)`
-        );
-      }
-      return transcoded;
-    } catch (e) {
-      throw new Error(t("lan.err.bundleAssetFetchFailed", { name: leaf }));
+    const transcoded = await encodeBytesToJpegForBundle(srcBytes, mimeType);
+    if (isLanVerboseDebug()) {
+      fontStore.log(
+        `[LAN bundle] transcoded ${leaf} → JPEG (was ${mimeType || "?"}, ${srcBytes.length}B → ${transcoded.length}B)`
+      );
     }
+    return transcoded;
   }
 
   async function gzipUint8Array(u8) {
@@ -5334,11 +5389,70 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     return new Response(blob.stream().pipeThrough(cs)).blob();
   }
 
+  class LanAssetCheckError extends Error {
+    constructor(issues) {
+      const rows = [...issues].sort((a, b) => (a.index ?? Number.MAX_SAFE_INTEGER) - (b.index ?? Number.MAX_SAFE_INTEGER))
+        .map(({ index, name, reason }) => {
+          const location = index === -1
+            ? t("ui.sec.background")
+            : index == null ? "" : `#${index} ${dispComment(state.config.ItemList[index]?.disp)}`;
+          const file = t("lan.assets.fileIssue", { name, reason });
+          return location ? `${location} · ${file}` : file;
+        });
+      const heading = t("lan.assets.incomplete", { watchface: getClockDisplayName(state.config), count: issues.length });
+      super([heading, rows.join("\n"), t("lan.assets.fixHint")].join("\n\n"));
+    }
+  }
+
+  async function readLanBundleElement(leaf, asset) {
+    let response, raw;
+    try {
+      response = await fetch(asset.objectUrl || asset.sourceUrl, { signal: AbortSignal.timeout(15000) });
+      if (response.ok) raw = new Uint8Array(await response.arrayBuffer());
+    } catch (error) {
+      throw new Error(t(asset.objectUrl ? "lan.assets.localMissing" : "lan.assets.downloadFailed"), { cause: error });
+    }
+    if (!response.ok) {
+      const key = asset.objectUrl ? "lan.assets.localMissing"
+        : (response.status === 404 || response.status === 410) ? "lan.assets.remoteMissing" : "lan.assets.httpError";
+      throw new Error(t(key, { status: response.status }));
+    }
+    try {
+      if (!raw.length) throw new Error("Empty image");
+      const mimeType = asset.mimeType || response.headers.get("content-type") || "";
+      const data = await ensureBundleSlotBytesAreSupported(raw, mimeType, leaf);
+      return { name: leaf, data };
+    } catch (error) {
+      throw new Error(t("lan.assets.badImage"), { cause: error });
+    }
+  }
+
+  async function checkLanBundleElements(leafMap, knownIssues) {
+    const assets = [...leafMap];
+    const results = await Promise.allSettled(assets.map(([leaf, asset]) => readLanBundleElement(leaf, asset)));
+    const issues = [...knownIssues];
+    const files = [];
+    results.forEach((result, i) => {
+      if (result.status === "fulfilled") {
+        files.push(result.value);
+        return;
+      }
+      const [leaf, asset] = assets[i];
+      const indexes = asset.indexes ?? state.config.ItemList.flatMap((item, index) =>
+        basename(item.image_addr) === leaf ? [index] : []);
+      const issue = { name: asset.name || leaf, reason: errorToText(result.reason) };
+      if (indexes.length) indexes.forEach((index) => issues.push({ ...issue, index }));
+      else issues.push(issue);
+    });
+    if (issues.length) throw new LanAssetCheckError(issues);
+    return files;
+  }
+
   /**
    * 设备 `/create_local_clock`、`/patch_local_clock` multipart 第二段约定（与固件侧一致）：
    * - `DialAssets: "image"`：单文件 `clock_bg.jpg`（画布 JPEG；无用户底图时为占位纯色画布）。
    * - `DialAssets: "bundle"`：`clock_bg.tar.gz`，内含 `clock_bg.jpg` + `ItemList.image_addr` 需上传的叶子（USTAR + gzip）。
-   * - 仅「用户本机选图」(`fromLocalPick`) 的元素打入 tar；模板预载 `.bin` 由设备按内置资源解析，避免无谓 bundle。
+   * - CREATE 提供全部新表盘元素图；PATCH 由调用方提供需要替换的元素图。
    */
   function logLanMultipartScenario(tag, dialPack, leafMap) {
     if (!isLanVerboseDebug()) return;
@@ -5383,37 +5497,56 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     }
   }
 
-  /**
-   * 决定 multipart 第二段：单 JPEG（`DialAssets:image`）或 tar.gz（`DialAssets:bundle`）。
-   *
-   * @param {Map<string,object>|null} externalLeafMap
-   *   非 null 时使用调用方提供的叶子集（PATCH 路径需要按 `fromLocalPick` 过滤，使用
-   *   `collectLanUserPickedDispAssetLeaves` 的结果）；为 null 时回落到 CREATE 默认收集策略
-   *   （`collectLanBundlableDispAssetLeaves`，包含模板预载）。
-   */
-  async function resolveLanMultipartDialSecondPart(externalLeafMap = null) {
-    const leafMap = externalLeafMap !== null ? externalLeafMap : collectLanBundlableDispAssetLeaves();
-    if (!leafMap.size) {
+  async function renderLanPreview(source) {
+    const previews = [];
+    for (const [name, size] of [["preview/app.jpg", 500], ["preview/device.jpg", 60]]) {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = size;
+      const context = canvas.getContext("2d", { alpha: false });
+      const width = source.naturalWidth || source.width;
+      const height = source.naturalHeight || source.height;
+      const scale = size / Math.max(width, height);
+      context.fillStyle = "#141c2b";
+      context.fillRect(0, 0, size, size);
+      context.drawImage(source, (size - width * scale) / 2, (size - height * scale) / 2, width * scale, height * scale);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
+      if (!blob) throw new Error("Preview encoding failed");
+      previews.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
+    }
+    return previews;
+  }
+
+  async function renderLanPreviewFromWatchface() {
+    const snapshot = document.createElement("canvas");
+    snapshot.width = state.width;
+    snapshot.height = state.height;
+    renderWatchface({ selection: false });
+    try {
+      snapshot.getContext("2d").drawImage(dom.canvas, 0, 0);
+    } finally {
+      renderWatchface();
+    }
+    return renderLanPreview(snapshot);
+  }
+
+  async function resolveLanMultipartDialSecondPart(leafMap, { includeBackground = true, preview = null, knownIssues = [] } = {}) {
+    const elements = await checkLanBundleElements(leafMap, knownIssues);
+    if (!elements.length && !preview) {
       const blob = await renderDialBackgroundJpegBlobForLanUpload();
       const pack = {
         dialAssets: "image",
         blob,
-        multipartFilename: LAN_MULTIPART_DIAL_FILENAME,
-        leafSet: new Set()
+        multipartFilename: LAN_MULTIPART_DIAL_FILENAME
       };
       logLanMultipartScenario("multipart", pack, leafMap);
       return pack;
     }
-    const clockBlob = await renderDialBackgroundJpegBlobForLanUpload();
-    const clockBuf = new Uint8Array(await clockBlob.arrayBuffer());
-    const files = [{ name: "clock_bg.jpg", data: clockBuf }];
-    for (const [leaf, asset] of leafMap) {
-      const res = await fetch(asset.objectUrl);
-      if (!res.ok) throw new Error(t("lan.err.bundleAssetFetchFailed", { name: leaf }));
-      const raw = new Uint8Array(await res.arrayBuffer());
-      const safeBytes = await ensureBundleSlotBytesAreSupported(raw, asset, leaf);
-      files.push({ name: leaf, data: safeBytes });
+    const files = preview ? [...preview] : [];
+    if (includeBackground) {
+      const clockBlob = await renderDialBackgroundJpegBlobForLanUpload();
+      files.push({ name: "clock_bg.jpg", data: new Uint8Array(await clockBlob.arrayBuffer()) });
     }
+    files.push(...elements);
     const tarBytes = buildTarArchiveBytes(files);
     const gzBlob = await gzipUint8Array(tarBytes);
     if (isLanVerboseDebug()) {
@@ -5428,47 +5561,46 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     const pack = {
       dialAssets: "bundle",
       blob: gzBlob,
-      multipartFilename: LAN_MULTIPART_BUNDLE_FILENAME,
-      leafSet: new Set(leafMap.keys())
+      multipartFilename: LAN_MULTIPART_BUNDLE_FILENAME
     };
     logLanMultipartScenario("multipart", pack, leafMap);
     return pack;
   }
 
-  /**
-   * 在把 ItemList 写入 LAN multipart JSON 之前，按真实进入 tar 的叶子集合 `packedLeafSet`
-   * 校验每个 `image_addr`：
-   *  - 空字符串或 `http(s)://...` URL → 保留原样（云端资源/无图槽位）
-   *  - 叶子名命中 `packedLeafSet` → 仅保留 basename（与 tar 内文件名严格对齐）
-   *  - 否则 → 清空为 `""`，避免设备触发 `bundle element file missing`
-   * 这种"模板预载叶子在本机不可用"的情况会在创建/整表替换路径里出现：模板原本引用了
-   * `(image_id+1).bin` 之类资源，但本仓库 `public/template/29/...` 没有对应文件，
-   * 编辑器拿不到字节就不会塞进 tar.gz。
-   */
-  function sanitizeItemListImageAddrForLanUpload(items, packedLeafSet) {
-    const stripped = [];
-    const sanitized = (items || []).map((raw, index) => {
-      const item = { ...raw };
-      const addr = String(item.image_addr || "").trim();
-      if (!addr) return item;
-      if (/^https?:\/\//i.test(addr)) return item;
-      const leaf = basename(addr);
-      if (leaf && packedLeafSet && packedLeafSet.has(leaf)) {
-        item.image_addr = leaf;
+  /** CREATE 固件会把每个非空 image_addr 当作 tar 内文件名，含已有设计的 CDN 地址。 */
+  function prepareLanCreateAssets() {
+    const leafMap = new Map();
+    const leafByUrl = new Map();
+    const cdnOptions = { useProxy: shouldUseLanProxyTunnel(), origin: location.origin };
+    const knownIssues = [];
+    const backgroundAddress = state.config.DeviceImageUrl;
+    if (isLanHostedAsset(backgroundAddress) && !state.backgroundImage?.naturalWidth) {
+      knownIssues.push({ index: -1, name: basename(backgroundAddress), reason: t("lan.assets.localMissing") });
+    }
+    const items = state.config.ItemList.map((sourceItem, index) => {
+      const { bundle_image, ...item } = sourceItem;
+      const address = String(item.image_addr || bundle_image || "").trim();
+      if (!address) return item;
+      const asset = getLocalDispAsset(sourceItem);
+      const sourceUrl = isLanHostedAsset(address) ? resolveCdnFetchUrl(address, cdnOptions) : "";
+      const url = asset?.objectUrl || sourceUrl;
+      const name = asset?.name || basename(address.split(/[?#]/, 1)[0]) || address;
+      if (!url) {
+        knownIssues.push({ index, name, reason: t("lan.assets.localMissing") });
         return item;
       }
-      if (leaf) stripped.push({ index, leaf });
-      item.image_addr = "";
-      return item;
+
+      let leaf = leafByUrl.get(url);
+      if (!leaf) {
+        const extension = name.match(/\.(?:jpe?g|png|webp)$/i)?.[0] || ".bin";
+        leaf = `element_${index + 1}${extension.toLowerCase()}`;
+        leafByUrl.set(url, leaf);
+        leafMap.set(leaf, { name, objectUrl: asset?.objectUrl, sourceUrl, mimeType: asset?.mimeType, indexes: [] });
+      }
+      leafMap.get(leaf).indexes.push(index);
+      return { ...item, image_addr: leaf };
     });
-    if (stripped.length && isLanVerboseDebug()) {
-      const head = stripped.slice(0, 8).map((e) => `#${e.index}:${e.leaf}`).join(", ");
-      fontStore.log(
-        `[LAN sanitize] dropped image_addr for ${stripped.length} item(s) absent from tar: ${head}` +
-          (stripped.length > 8 ? ` …(+${stripped.length - 8})` : "")
-      );
-    }
-    return { items: sanitized, stripped };
+    return { items, leafMap, knownIssues };
   }
 
   function assertNonEmptyDialImageBlob(blob) {
@@ -5488,6 +5620,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   function formatLanCreateFailureAlert(msg) {
     const raw = String(msg || "").trim();
     if (!raw) return t("lan.err.returnCode", { code: "?" });
+    if (/^bundle element file missing$/i.test(raw)) return t("lan.assets.deviceMissing");
     if (isLikelyCreateLocalClockLanRejection(raw)) return t("lan.err.createLikelyUnsupported", { message: raw });
     return raw;
   }
@@ -5546,12 +5679,10 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     } catch {
       /* ignore */
     }
-    try {
-      const clip = JSON.stringify({ autoDebugTag: label, ...entry }, null, 2);
-      void navigator.clipboard?.writeText?.(clip);
-    } catch {
-      /* ignore */
-    }
+    const clip = JSON.stringify({ autoDebugTag: label, ...entry }, null, 2);
+    void writeLanDiagnosticsText(clip).catch((error) => {
+      console.warn("[Divoom LAN auto-debug] Clipboard write failed", error);
+    });
   }
 
   function buildLanDiagnosticsText() {
@@ -5573,14 +5704,19 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     return lines.join("\n");
   }
 
+  async function writeLanDiagnosticsText(text) {
+    if (window.desktopClipboard) return window.desktopClipboard.writeText(text);
+    return navigator.clipboard.writeText(text);
+  }
+
   async function copyLanDiagnosticsToClipboard() {
     const text = buildLanDiagnosticsText();
     try {
-      await navigator.clipboard.writeText(text);
+      await writeLanDiagnosticsText(text);
       fontStore.log(t("lan.debug.copiedLog"));
       alert(t("lan.debug.copied"));
-    } catch {
-      console.warn("[Divoom LAN diagnostics]\n", text);
+    } catch (error) {
+      console.warn("[Divoom LAN diagnostics] Clipboard write failed", error, "\n", text);
       fontStore.log(t("lan.debug.copyFailedLog"));
       alert(t("lan.debug.copyFailed"));
     }
@@ -5834,8 +5970,39 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     return "";
   }
 
-  function openLanCreateConfirmDialogForDeviceCreate() {
-    if (toNum(state.config.ClockId, 0) > 0) return;
+  function syncLanClockBinding() {
+    if (sidebarBrowseMode === "template") return;
+    const deviceId = resolveSelectedLanDeviceId();
+    const clockId = deviceClockId(activeDeviceClockIds, deviceId);
+    if (state.config.ClockId === clockId) return;
+    state.config.ClockId = clockId;
+    refreshToolbarClockIdUi();
+  }
+
+  function currentLanReviewRevision() {
+    return lanReviewRevision?.deviceId === resolveSelectedLanDeviceId() &&
+      lanReviewRevision.clockId === toNum(state.config.ClockId, 0) &&
+      lanReviewRevision.localId === activeLocalWatchfaceId
+      ? lanReviewRevision : null;
+  }
+
+  function refreshSubmissionOptions() {
+    if (!lanSubmission) return;
+    const { checking, preparing, support, mode, supportsPreview } = lanSubmission;
+    dom.lanSharePreviewField.hidden = !supportsPreview;
+    setNodeText(dom.lanSharePreviewNote, t(mode === "review" ? "lan.share.previewKeep" : "lan.share.previewAuto"));
+    dom.lanSharePublic.disabled = checking || preparing || !support;
+    dom.lanShareMessageField.hidden = mode !== "review";
+    dom.lanShareMessage.setAttribute("aria-required", String(mode === "review"));
+    dom.lanCreateSubmit.disabled = checking || preparing || (mode === "review" && !support);
+    setNodeText(dom.lanShareNote, t(checking ? "lan.share.checking"
+      : !support ? "lan.share.unsupported"
+      : dom.lanSharePublic.checked ? "lan.share.publicNote" : "lan.share.privateNote"));
+  }
+
+  async function openLanSubmissionDialog(revision = null) {
+    if (lanSubmitBusy || !resolveSelectedLanDeviceId() ||
+        (!revision && toNum(state.config.ClockId, 0) > 0)) return;
     if (!dom.lanCreateDialog?.showModal) {
       alert(t("lan.dialog.missing"));
       return;
@@ -5845,9 +6012,310 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       alert(t("lan.err.emptyName"));
       return;
     }
-    if (dom.lanCreateTitle) setNodeText(dom.lanCreateTitle, t("lan.dialog.confirmCreateTitle"));
-    if (dom.lanCreateBody) setNodeText(dom.lanCreateBody, t("lan.dialog.confirmCreateBody", { name }));
+    const view = {
+      mode: revision ? "review" : "create",
+      deviceId: resolveSelectedLanDeviceId(),
+      clockId: toNum(state.config.ClockId, 0),
+      localId: activeLocalWatchfaceId,
+      checking: true,
+      preparing: false,
+      support: false,
+      supportsPreview: false
+    };
+    lanSubmission = view;
+    dom.lanSharePublic.checked = revision?.watchface?.Status > 0;
+    dom.lanShareMessage.value = "";
+    dom.lanSharePreview.value = "";
+    dom.lanShareError.hidden = true;
+    dom.lanShareMessage.removeAttribute("aria-invalid");
+    setNodeText(dom.lanCreateTitle, t(revision ? "lan.share.resubmitTitle" : "lan.dialog.confirmCreateTitle"));
+    setNodeText(dom.lanCreateBody, t(revision ? "lan.share.resubmitBody" : "lan.dialog.confirmCreateBody", { name }));
+    setNodeText(dom.lanCreateSubmit, t(revision ? "lan.review.submit" : "lan.dialog.submit"));
+    refreshSubmissionOptions();
     dom.lanCreateDialog.showModal();
+    try {
+      const capabilities = await divoomJson("Device/GetLanCapabilities", {}, AbortSignal.timeout(6000));
+      view.support = capabilities?.SupportsClockShare === true;
+      view.supportsPreview = capabilities?.SupportsClockPreview === true;
+    } catch (error) {
+      fontStore.log(errorToText(error));
+    } finally {
+      view.checking = false;
+      if (lanSubmission === view) {
+        if (!view.support) dom.lanSharePublic.checked = false;
+        refreshSubmissionOptions();
+      }
+    }
+  }
+
+  async function submissionFields(view) {
+    const showError = (key, control) => {
+      setNodeText(dom.lanShareError, t(key));
+      dom.lanShareError.hidden = false;
+      control.setAttribute("aria-invalid", "true");
+      control.focus();
+      return null;
+    };
+    const share = dom.lanSharePublic.checked;
+    const message = dom.lanShareMessage.value.trim();
+    if (view.mode === "review" && !message) return showError("lan.share.messageRequired", dom.lanShareMessage);
+    let preview = null;
+    const file = view.supportsPreview ? dom.lanSharePreview.files?.[0] : null;
+    if (file) {
+      const url = URL.createObjectURL(file);
+      try {
+        const image = await loadImageByObjectUrl(url);
+        if (!image || image.naturalWidth !== image.naturalHeight ||
+            image.naturalWidth < 1 || image.naturalWidth > 500) throw new Error("preview size");
+        preview = await renderLanPreview(image);
+      } catch {
+        return showError("lan.share.previewInvalid", dom.lanSharePreview);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } else if (view.supportsPreview && view.mode === "create") {
+      try {
+        preview = await renderLanPreviewFromWatchface();
+      } catch {
+        return showError("lan.share.previewInvalid", dom.lanSharePreview);
+      }
+    }
+    if (!view.support) return { fields: {}, preview };
+    const fields = { ShareToOthers: share, ClassifyId: share ? USER_CREATIONS_CLASSIFY_ID : 0 };
+    if (message) fields.MessageInfo = message;
+    const description = String(state.config.DescCn || state.config.DescEn || state.config.Desc || "").trim();
+    if (description) fields.Desc = description.slice(0, 500);
+    return { fields, preview };
+  }
+
+  function acquireLanSubmission() {
+    lanSubmitBusy = true;
+    refreshLanActionButtons();
+    const controls = [dom.mainLayout, dom.selectLanDevice, dom.btnRefreshLanDevices,
+      dom.appModeLocal, dom.appModeTemplate];
+    const previous = controls.map((control) => control?.inert);
+    controls.forEach((control) => { if (control) control.inert = true; });
+    return () => {
+      controls.forEach((control, index) => { if (control) control.inert = previous[index]; });
+      lanSubmitBusy = false;
+      refreshLanActionButtons();
+    };
+  }
+
+  function lanQueueFeedback(response, share = false) {
+    if (response?.CloudSyncError) return t("lan.share.syncFailed");
+    if (response?.CloudSyncPending === true) {
+      return t(share ? "lan.share.queuedPublic" : "lan.share.queuedPrivate");
+    }
+    return "";
+  }
+
+  function renderLanReview(view) {
+    const select = dom.lanReviewClock;
+    const rows = view.rows;
+    const target = rows.find((row) => row.ClockId === view.clockId);
+    const description = view.loadingClocks || view.loadingHistory ? t("lan.review.loading")
+      : view.error ? t("lan.review.loadFailed", { message: view.error })
+      : !rows.length ? t("lan.review.notAvailable")
+      : !view.records.length ? t("lan.review.empty") : "";
+    select.replaceChildren(...rows.map((row) =>
+      new Option(row.Name ? `${row.Name} (${row.ClockId})` : String(row.ClockId), String(row.ClockId))));
+    select.value = String(view.clockId || "");
+    select.disabled = view.loadingClocks || !rows.length;
+    dom.lanReviewRefresh.disabled = view.loadingClocks || view.loadingHistory;
+    dom.lanReviewEdit.disabled = view.loadingClocks || !target;
+    setNodeText(dom.lanReviewFeedback, description);
+    setNodeText(dom.lanReviewStatus, target?.missing ? t("lan.review.statusNotListed")
+      : target ? t(`lan.review.status.${clockReviewStatusKey(target.Status)}`) : "—");
+    dom.lanReviewRecords.replaceChildren(...view.records.map((record) => {
+      const row = document.createElement("li");
+      const actor = document.createElement("strong");
+      actor.textContent = t(record.isUser === 0 ? "lan.review.actorAdmin"
+        : record.isUser === 1 ? "lan.review.actorUser" : "lan.review.actorUnknown");
+      row.append(actor);
+      const time = new Date(record.time);
+      if (record.time && !Number.isNaN(time.getTime())) {
+        const date = document.createElement("time");
+        date.dateTime = time.toISOString();
+        date.textContent = time.toLocaleString(getLocaleCode());
+        row.append(date);
+      }
+      if (record.text) {
+        const message = document.createElement("p");
+        message.textContent = record.text;
+        row.append(message);
+      }
+      return row;
+    }));
+  }
+
+  async function loadLanReviewMessages(view, clockId) {
+    view.clockId = clockId;
+    view.records = [];
+    view.error = "";
+    const request = {};
+    view.historyRequest = request;
+    if (!clockId || view.rows.find((row) => row.ClockId === clockId)?.missing) {
+      view.loadingHistory = false;
+      renderLanReview(view);
+      return;
+    }
+    view.loadingHistory = true;
+    renderLanReview(view);
+    try {
+      const result = await divoomStoreJson("Channel/GetUserClockReview", { DeviceId: view.deviceId, ClockId: clockId });
+      if (lanReviewView !== view || view.historyRequest !== request) return;
+      const records = reviewMessages(result);
+      if (!records) throw new Error(t("lan.review.invalidResponse"));
+      view.records = records;
+    } catch (error) {
+      if (lanReviewView !== view || view.historyRequest !== request) return;
+      view.error = errorToText(error);
+    } finally {
+      if (lanReviewView === view && view.historyRequest === request) {
+        view.loadingHistory = false;
+        renderLanReview(view);
+      }
+    }
+  }
+
+  async function fetchLanReviewClocks(deviceId) {
+    const data = await divoomStoreJson("Channel/GetDeviceClockInfo", { DeviceId: deviceId });
+    const rows = reviewClocks(data);
+    if (!rows) throw new Error(t("lan.review.invalidResponse"));
+    return rows;
+  }
+
+  async function applyOrReviewLanWatchface() {
+    const revision = currentLanReviewRevision();
+    if (revision) return openLanSubmissionDialog(revision);
+    const clockId = toNum(state.config.ClockId, 0);
+    if (!isReviewClockId(clockId)) return onLanApplyWatchfaceConfigClick();
+    const deviceId = resolveSelectedLanDeviceId();
+    const localId = activeLocalWatchfaceId;
+    const release = acquireLanSubmission();
+    let watchface;
+    try {
+      watchface = (await fetchLanReviewClocks(deviceId)).find((row) => row.ClockId === clockId);
+      if (watchface && clockReviewStatusKey(watchface.Status) === "unknown") {
+        throw new Error(t("lan.review.invalidResponse"));
+      }
+    } catch (error) {
+      showLanCenteredMessage(t("lan.review.loadFailed", { message: errorToText(error) }));
+      return;
+    } finally {
+      release();
+    }
+    if (deviceId !== resolveSelectedLanDeviceId() || clockId !== toNum(state.config.ClockId, 0) ||
+        localId !== activeLocalWatchfaceId) return;
+    if (watchface?.Status > 0) return openLanSubmissionDialog({ watchface });
+    return onLanApplyWatchfaceConfigClick();
+  }
+
+  async function openLanReviewHistory(preferredClockId = toNum(state.config.ClockId, 0)) {
+    const deviceId = resolveSelectedLanDeviceId();
+    if (!deviceId || lanSubmitBusy) return;
+    const view = {
+      deviceId, clockId: 0, rows: [], records: [], error: "", loadingClocks: true, loadingHistory: false
+    };
+    lanReviewView = view;
+    if (!dom.lanReviewDialog.open) dom.lanReviewDialog.showModal();
+    renderLanReview(view);
+    try {
+      const rows = await fetchLanReviewClocks(deviceId);
+      if (lanReviewView !== view) return;
+      const activeClock = toNum(state.config.ClockId, 0);
+      if (isReviewClockId(activeClock) && !rows.some((row) => row.ClockId === activeClock)) {
+        rows.unshift({ ClockId: activeClock, Name: getClockDisplayName(state.config), missing: true });
+      }
+      view.rows = rows;
+      view.loadingClocks = false;
+      const selection = rows.some((row) => row.ClockId === preferredClockId)
+        ? preferredClockId : rows[0]?.ClockId || 0;
+      void loadLanReviewMessages(view, selection);
+    } catch (error) {
+      if (lanReviewView !== view) return;
+      view.loadingClocks = false;
+      view.error = errorToText(error);
+      renderLanReview(view);
+    }
+  }
+
+  function isServerWatchfaceAsset(value) {
+    const address = String(value || "").trim();
+    if (/^group\d+\/[\w./-]+$/i.test(address) && !address.includes("..")) return true;
+    try {
+      const url = new URL(address);
+      return ["https:", "http:"].includes(url.protocol) && /(^|\.)divoom-gz\.com$/i.test(url.hostname);
+    } catch {
+      return false;
+    }
+  }
+
+  async function restoreCloudReviewAssets() {
+    const config = state.config;
+    const showAsset = async (path, useAsset) => {
+      if (!isServerWatchfaceAsset(path)) return;
+      try {
+        const url = resolveCdnFetchUrl(path, { origin: location.origin, useProxy: shouldUseLanProxyTunnel() });
+        const asset = await loadLocalAssetFromUrl(url, basename(path));
+        if (state.config !== config) releaseStandaloneAsset(asset);
+        else useAsset(asset);
+      } catch (error) {
+        fontStore.log(errorToText(error));
+      }
+    };
+    if (!state.backgroundImage) {
+      await showAsset(config.DeviceImageUrl, (asset) => {
+        setBackgroundFromAsset(asset);
+        refreshBackgroundSourceLabel();
+      });
+    }
+    for (const item of config.ItemList) {
+      await showAsset(item.image_addr, (asset) => setLocalDispAsset(item, { ...asset, fromCloud: true }));
+    }
+  }
+
+  async function editLanReviewWatchface() {
+    const view = lanReviewView;
+    const watchface = view?.rows.find((row) => row.ClockId === view.clockId);
+    if (!watchface || view.deviceId !== resolveSelectedLanDeviceId() || lanSubmitBusy) return;
+    const { deviceId } = view;
+    const { ClockId: clockId } = watchface;
+    dom.lanReviewDialog.close();
+    try {
+      if (clockId !== toNum(state.config.ClockId, 0)) {
+        const found = listWatchfaces().find((record) => deviceClockId(record.deviceClockIds, deviceId) === clockId);
+        if (found) {
+          await loadLocalWatchfaceById(found.id);
+        } else {
+          if (!Array.isArray(watchface.ItemList) || !await ensureWorkspaceHandledBeforeSwitch("pick_other")) return;
+          const name = watchface.Name || String(clockId);
+          const record = {
+            id: newWatchfaceId(), name, width: 800, height: 1280, cloudAssets: true,
+            config: {
+              ClockId: clockId, NameCn: name, NameEn: name, Desc: watchface.Desc,
+              DeviceImageUrl: watchface.DeviceImageUrl || watchface.DeviceImageId || "",
+              ItemList: watchface.ItemList
+            },
+            deviceClockIds: { [deviceId]: clockId }
+          };
+          upsert(record);
+          activeLocalWatchfaceId = record.id;
+          setLastActiveId(record.id);
+          await restoreWorkspaceFromRecord(record);
+          namingPromptDismissed = true;
+          refreshLocalWatchfaceListUi();
+        }
+      }
+      if (deviceId !== resolveSelectedLanDeviceId() || clockId !== toNum(state.config.ClockId, 0)) return;
+      lanReviewRevision = { deviceId, clockId, localId: activeLocalWatchfaceId, watchface };
+      refreshLanActionButtons();
+      fontStore.log(t("lan.review.editing"));
+      dom.btnLanApplyWatchfaceConfig?.focus();
+    } catch (error) {
+      showLanCenteredMessage(t("lan.review.editFailed", { message: errorToText(error) }));
+    }
   }
 
   async function onLanShowCurrentClockOnDeviceClick() {
@@ -5871,16 +6339,23 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     }
   }
 
-  /** LAN 成功类提示：居中 `<dialog>`，替代浏览器原生 `alert`（文案与按钮不可居中样式）。 */
-  function showLanCenteredMessage(message) {
+  function showLanCenteredMessage(message, { report = false } = {}) {
     const dlg = dom.lanMessageDialog;
     const body = dom.lanMessageDialogBody;
     if (!dlg || !body) {
       alert(message);
       return;
     }
+    dlg.classList.toggle("lan-message-dialog--report", report);
+    if (report) body.tabIndex = 0;
+    else body.removeAttribute("tabindex");
+    if (dom.lanMessageDialogCopy) {
+      dom.lanMessageDialogCopy.hidden = !report;
+      setNodeText(dom.lanMessageDialogCopy, t("lan.assets.copy"));
+    }
     body.textContent = message;
     if (!dlg.open) dlg.showModal();
+    body.scrollTop = 0;
   }
 
   /**
@@ -5896,147 +6371,138 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
    * 3) 否则纯字段调整（字号/坐标/颜色等）走 `/divoom_api` JSON，无第二段。
    *    （对应固件 `else { divoom_watchface_local_http_patch_local_clock_with_upload(json, NULL, 0) }` 分支。）
    */
-  async function onLanApplyWatchfaceConfigClick() {
-    if (toNum(state.config.ClockId, 0) <= 0) return;
+  async function loadLanPatchItems(clockSel, resubmitting) {
+    try {
+      return await fetchLanEditableClockItemsOrThrow(clockSel);
+    } catch (error) {
+      // A server design may have been imported before this device downloaded it.
+      if (!resubmitting || !/no local sys clock file|no local sys clock/i.test(errorToText(error))) throw error;
+      await divoomJson("Device/ResetLocalClockFromServer", clockSel);
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        try {
+          return await fetchLanEditableClockItemsOrThrow(clockSel);
+        } catch (retryError) {
+          if (!/no local sys clock file|no local sys clock/i.test(errorToText(retryError))) throw retryError;
+        }
+      }
+      throw error;
+    }
+  }
+
+  async function onLanApplyWatchfaceConfigClick(submission = null) {
+    if (lanSubmitBusy || toNum(state.config.ClockId, 0) <= 0) return;
     if (!state.config.ItemList.length) {
       alert(t("lan.err.emptyItemList"));
       return;
     }
-    const btn = dom.btnLanApplyWatchfaceConfig;
-    if (btn) btn.disabled = true;
+    const release = acquireLanSubmission();
     try {
       fontStore.log(t("lan.busy"));
 
       syncItemIdList();
       const clockId = toNum(state.config.ClockId, 0);
       const clockSel = clockId > 0 ? { ClockId: clockId } : { UseCurrentDisplayClock: true };
-      const deviceItems = await fetchLanEditableClockItemsOrThrow(clockSel);
+      const cloudFields = submission?.fields ?? (isReviewClockId(clockId)
+        ? { ClassifyId: USER_CREATIONS_CLASSIFY_ID } : null);
+      const preview = submission?.preview;
+      const deviceItems = await loadLanPatchItems(clockSel, Boolean(submission));
       const userPickedLeafMap = collectLanUserPickedDispAssetLeaves();
       const cmp = computeLanItemPatchList(state.config.ItemList, deviceItems, userPickedLeafMap);
       const bgDirty = isLanBackgroundDirtyAgainstBaseline();
-      const hasBundleLeaf = cmp.patches.some((entry) => !!entry.patch?.bundle_image);
-
-      if (cmp.lengthMismatch) {
-        const merged = mergeItemListImageAddrForLanPatch(state.config.ItemList, deviceItems);
-        const fullReplaceLeafMap = collectLanBundlableDispAssetLeaves();
-        const dialPack = await resolveLanMultipartDialSecondPart();
-        assertNonEmptyDialImageBlob(dialPack.blob);
-        const sanitizedFull = sanitizeItemListImageAddrForLanUpload(merged, dialPack.leafSet);
-        if (sanitizedFull.stripped.length) {
-          fontStore.log(
-            t("lan.log.createImageAddrStripped", {
-              count: sanitizedFull.stripped.length
-            })
-          );
-        }
-        const meta = {
-          Command: "Device/PatchLocalClockInfo",
-          ReturnCode: 0,
-          DialAssets: dialPack.dialAssets,
-          ...clockSel,
-          ItemList: sanitizedFull.items,
-          ItemIdList: [...state.config.ItemIdList]
-        };
-        const itemPatchListForBinding = [];
-        sanitizedFull.items.forEach((it, idx) => {
-          const addr = String(it?.image_addr || "").trim();
-          if (!addr || /^https?:\/\//i.test(addr)) return;
-          const leaf = basename(addr);
-          if (!leaf || !fullReplaceLeafMap.has(leaf)) return;
-          itemPatchListForBinding.push({ index: idx, patch: { bundle_image: leaf } });
-        });
-        if (itemPatchListForBinding.length > 0) {
-          meta.ItemPatchList = itemPatchListForBinding;
-        }
-        logLanMultipartMetadata("PatchLocalClockInfo (full replace)", meta);
-        await divoomPatchLocalClockMultipart(meta, dialPack.blob, dialPack.multipartFilename);
-      } else if (cmp.patches.length === 0 && !bgDirty) {
+      if (!cmp.replaceItems && !cmp.patches.length && !bgDirty && !submission) {
         fontStore.log(t("lan.success.patch"));
         showLanCenteredMessage(t("lan.success.patch"));
         captureLanBaseline();
         return;
-      } else if (hasBundleLeaf || bgDirty) {
-        const dialPack = await resolveLanMultipartDialSecondPart(
-          hasBundleLeaf ? userPickedLeafMap : new Map()
-        );
-        assertNonEmptyDialImageBlob(dialPack.blob);
-        const meta = {
-          Command: "Device/PatchLocalClockInfo",
-          ReturnCode: 0,
-          DialAssets: dialPack.dialAssets,
-          ...clockSel
-        };
-        if (cmp.patches.length > 0) meta.ItemPatchList = cmp.patches;
-        logLanMultipartMetadata("PatchLocalClockInfo (surgical)", meta);
-        await divoomPatchLocalClockMultipart(meta, dialPack.blob, dialPack.multipartFilename);
-      } else {
-        const meta = {
-          Command: "Device/PatchLocalClockInfo",
-          ReturnCode: 0,
-          ...clockSel,
-          ItemPatchList: cmp.patches
-        };
-        logLanMultipartMetadata("PatchLocalClockInfo (json-only)", meta);
-        await divoomJson("Device/PatchLocalClockInfo", meta);
       }
-      fontStore.log(t("lan.success.patch"));
-      showLanCenteredMessage(t("lan.success.patch"));
+
+      const meta = { Command: "Device/PatchLocalClockInfo", ReturnCode: 0, ...clockSel, ...cloudFields };
+      let leafMap = new Map();
+      if (cmp.replaceItems) {
+        leafMap = collectLanBundlableDispAssetLeaves();
+        meta.ItemList = mergeItemListImageAddrForLanPatch(state.config.ItemList, deviceItems, leafMap);
+        meta.ItemIdList = [...state.config.ItemIdList];
+        meta.ItemPatchList = meta.ItemList.flatMap((item, index) => {
+          const leaf = basename(item.image_addr);
+          return leafMap.has(leaf) && !isLanHostedAsset(item.image_addr)
+            ? [{ index, patch: { bundle_image: leaf } }] : [];
+        });
+      } else {
+        meta.ItemPatchList = cmp.patches;
+        leafMap = new Map(cmp.patches.flatMap(({ patch }) =>
+          patch.bundle_image ? [[patch.bundle_image, userPickedLeafMap.get(patch.bundle_image)]] : []));
+      }
+
+      let result;
+      if (leafMap.size || bgDirty || preview) {
+        const dialPack = await resolveLanMultipartDialSecondPart(leafMap, { includeBackground: bgDirty, preview });
+        assertNonEmptyDialImageBlob(dialPack.blob);
+        meta.DialAssets = dialPack.dialAssets;
+        logLanMultipartMetadata("PatchLocalClockInfo (multipart)", meta);
+        result = await divoomPatchLocalClockMultipart(meta, dialPack.blob, dialPack.multipartFilename);
+      } else {
+        logLanMultipartMetadata("PatchLocalClockInfo (json-only)", meta);
+        result = await divoomJson("Device/PatchLocalClockInfo", meta);
+      }
+      const feedback = submission
+        ? lanQueueFeedback(result, submission.fields.ShareToOthers) || t("lan.share.syncFailed")
+        : (result?.CloudSyncError ? t("lan.share.syncFailed") : t("lan.success.patch"));
+      if (submission && result?.CloudSyncPending === true) lanReviewRevision = null;
+      fontStore.log(feedback);
+      showLanCenteredMessage(feedback);
       captureLanBaseline();
+      if (activeLocalWatchfaceId) await flushPersistActiveWorkspace();
     } catch (e) {
-      alert(errorToText(e));
-      refreshLanActionButtons();
+      if (e instanceof LanAssetCheckError) showLanCenteredMessage(e.message, { report: true });
+      else alert(errorToText(e));
     } finally {
-      refreshLanActionButtons();
+      release();
     }
   }
 
-  async function lanSubmitDeviceCreateWithName(name) {
-    if (toNum(state.config.ClockId, 0) > 0) return;
+  async function lanSubmitDeviceCreateWithName(name, submission) {
+    if (lanSubmitBusy || toNum(state.config.ClockId, 0) > 0) return;
     if (!state.config.ItemList.length) {
       alert(t("lan.err.emptyItemList"));
       return;
     }
-    const createBtn = dom.btnLanCreateOnDevice;
-    if (createBtn) createBtn.disabled = true;
+    const release = acquireLanSubmission();
     try {
       fontStore.log(t("lan.busy"));
-      const dialPack = await resolveLanMultipartDialSecondPart();
-      assertNonEmptyDialImageBlob(dialPack.blob);
       const baseMeta = buildCreateClockMetadata(name);
-      const sanitized = sanitizeItemListImageAddrForLanUpload(baseMeta.ItemList, dialPack.leafSet);
+      const { items, leafMap, knownIssues } = prepareLanCreateAssets();
+      const dialPack = await resolveLanMultipartDialSecondPart(leafMap, { preview: submission.preview, knownIssues });
+      assertNonEmptyDialImageBlob(dialPack.blob);
       const meta = {
         ...baseMeta,
-        ItemList: sanitized.items,
+        ...submission.fields,
+        ItemList: items,
         DialAssets: dialPack.dialAssets
       };
-      if (sanitized.stripped.length) {
-        fontStore.log(
-          t("lan.log.createImageAddrStripped", {
-            count: sanitized.stripped.length
-          })
-        );
-      }
       logLanMultipartMetadata("CreateLocalClock", meta);
       const data = await divoomCreateMultipart(meta, dialPack.blob, dialPack.multipartFilename);
       const createdId = extractLanResponseClockId(data);
+      let feedback = t("lan.success.create");
       if (Number.isFinite(createdId) && createdId > 0) {
+        activeDeviceClockIds = { ...activeDeviceClockIds, [resolveSelectedLanDeviceId()]: createdId };
         state.config.ClockId = createdId;
         refreshToolbarClockIdUi();
         rebuildItemEditor();
-        fontStore.log(t("lan.success.createClockIdApplied", { id: createdId }));
-        alert(t("lan.success.createClockIdApplied", { id: createdId }));
-      } else {
-        fontStore.log(t("lan.success.create"));
-        alert(t("lan.success.create"));
+        feedback = t("lan.success.createClockIdApplied", { id: createdId });
       }
+      const cloudFeedback = lanQueueFeedback(data, submission.fields.ShareToOthers);
+      if (cloudFeedback) feedback += `\n${cloudFeedback}`;
       captureLanBaseline();
       if (activeLocalWatchfaceId) await flushPersistActiveWorkspace();
       refreshLocalWatchfaceListUi();
+      fontStore.log(feedback);
+      showLanCenteredMessage(feedback);
     } catch (e) {
-      alert(`${formatLanCreateFailureAlert(errorToText(e))}\n\n${t("lan.debug.afterFailureHint")}`);
-      refreshLanActionButtons();
+      if (e instanceof LanAssetCheckError) showLanCenteredMessage(e.message, { report: true });
+      else alert(`${formatLanCreateFailureAlert(errorToText(e))}\n\n${t("lan.debug.afterFailureHint")}`);
     } finally {
-      refreshLanActionButtons();
+      release();
     }
   }
 
@@ -6121,6 +6587,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       if (!silent) fontStore.log(t("lan.device.listFailed", { message: msg }));
     } finally {
       if (btn) btn.disabled = false;
+      syncLanClockBinding();
       refreshLanActionButtons();
       refreshTemplateSyncUi();
     }
@@ -6142,11 +6609,13 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         const id = dom.selectLanDevice.value;
         if (!id) {
           clearPersistedLanDeviceSelection();
+          syncLanClockBinding();
           refreshLanActionButtons();
           return;
         }
         const row = lanDeviceRowsById.get(id);
         if (row) persistLanDeviceRow(row);
+        syncLanClockBinding();
         refreshLanActionButtons();
         refreshTemplateSyncUi();
       });
@@ -6157,13 +6626,13 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     if (dom.btnLanCreateOnDevice) {
       dom.btnLanCreateOnDevice.addEventListener("click", () => {
         if (dom.btnLanCreateOnDevice.disabled) return;
-        openLanCreateConfirmDialogForDeviceCreate();
+        void openLanSubmissionDialog();
       });
     }
     if (dom.btnLanApplyWatchfaceConfig) {
       dom.btnLanApplyWatchfaceConfig.addEventListener("click", () => {
         if (dom.btnLanApplyWatchfaceConfig.disabled) return;
-        void onLanApplyWatchfaceConfigClick();
+        void applyOrReviewLanWatchface();
       });
     }
     if (dom.btnLanShowCurrentClockOnDevice) {
@@ -6172,29 +6641,71 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         void onLanShowCurrentClockOnDeviceClick();
       });
     }
+    dom.btnLanReviewHistory?.addEventListener("click", () => void openLanReviewHistory());
+    dom.lanReviewClock?.addEventListener("change", () => {
+      if (lanReviewView) void loadLanReviewMessages(lanReviewView, Number(dom.lanReviewClock.value));
+    });
+    dom.lanReviewRefresh?.addEventListener("click", () => void openLanReviewHistory(lanReviewView?.clockId));
+    dom.lanReviewEdit?.addEventListener("click", () => void editLanReviewWatchface());
+    dom.lanReviewClose?.addEventListener("click", () => dom.lanReviewDialog.close());
+    dom.lanReviewDialog?.addEventListener("close", () => { if (!dom.lanReviewDialog.open) lanReviewView = null; });
+    dom.lanCreateDialog?.addEventListener("close", () => { if (!dom.lanCreateDialog.open) lanSubmission = null; });
+    dom.lanSharePublic?.addEventListener("change", refreshSubmissionOptions);
+    for (const field of [dom.lanSharePublic, dom.lanShareMessage, dom.lanSharePreview]) {
+      field?.addEventListener("input", () => {
+        dom.lanShareError.hidden = true;
+        field.removeAttribute("aria-invalid");
+      });
+    }
     if (dom.lanCreateCancel && dom.lanCreateDialog) {
       dom.lanCreateCancel.addEventListener("click", () => dom.lanCreateDialog.close());
     }
     if (dom.lanMessageDialogOk && dom.lanMessageDialog) {
       dom.lanMessageDialogOk.addEventListener("click", () => dom.lanMessageDialog.close());
     }
+    dom.lanMessageDialogCopy?.addEventListener("click", async () => {
+      const report = dom.lanMessageDialogBody.textContent;
+      try {
+        await writeLanDiagnosticsText(report);
+        if (dom.lanMessageDialogBody.textContent === report) setNodeText(dom.lanMessageDialogCopy, t("lan.assets.copied"));
+      } catch (error) {
+        console.warn("[Divoom LAN asset check] Clipboard write failed", error);
+        alert(t("lan.assets.copyFailed"));
+      }
+    });
     if (dom.lanCreateForm) {
-      dom.lanCreateForm.addEventListener("submit", (ev) => {
+      dom.lanCreateForm.addEventListener("submit", async (ev) => {
         ev.preventDefault();
-        const name = resolveLanDeviceCreateClockName();
-        if (!name) {
-          alert(t("lan.err.emptyName"));
+        const view = lanSubmission;
+        if (!view || dom.lanCreateSubmit.disabled || lanSubmitBusy) return;
+        if (view.deviceId !== resolveSelectedLanDeviceId() ||
+            view.clockId !== toNum(state.config.ClockId, 0) ||
+            view.localId !== activeLocalWatchfaceId) {
+          setNodeText(dom.lanShareError, t("lan.share.changedTarget"));
+          dom.lanShareError.hidden = false;
           return;
         }
-        dom.lanCreateDialog?.close();
-        void lanSubmitDeviceCreateWithName(name);
+        view.preparing = true;
+        refreshSubmissionOptions();
+        const submission = await submissionFields(view);
+        view.preparing = false;
+        if (lanSubmission !== view || !dom.lanCreateDialog.open) return;
+        refreshSubmissionOptions();
+        if (!submission) return;
+        dom.lanCreateDialog.close();
+        if (view.mode === "review") void onLanApplyWatchfaceConfigClick(submission);
+        else void lanSubmitDeviceCreateWithName(resolveLanDeviceCreateClockName(), submission);
       });
     }
   }
 
   function applyConfig(raw, sourceLabel) {
     clearAllLocalDispAssets();
+    activeDeviceClockIds = {};
+    lanReviewRevision = null;
     state.config = normalizeConfig(raw);
+    unboundLegacyClockId = toNum(state.config.ClockId, 0);
+    if (sidebarBrowseMode === "local") state.config.ClockId = 0;
     state.previewTextOverrides.clear();
     state.selectedIndex = state.config.ItemList.length ? 0 : -1;
     syncItemIdList();
@@ -7634,7 +8145,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     return { tier, stableIdx };
   }
 
-  function renderWatchface() {
+  function renderWatchface({ selection = true } = {}) {
     dom.canvas.width = state.width;
     dom.canvas.height = state.height;
     drawBackground(watchCtx);
@@ -7671,7 +8182,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
     /** 选中框最后绘制，盖住所有元素（不受 hier 叠放顺序遮挡）。 */
     if (
-      sidebarBrowseMode === "local" &&
+      selection && sidebarBrowseMode === "local" &&
       state.selectedIndex >= 0 &&
       state.selectedIndex < list.length
     ) {
@@ -8036,6 +8547,14 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
   function bindEvents() {
     wireLocalWatchDialogs();
+    refreshDesktopUpdateUi = wireDesktopUpdateUi({
+      t, editorPanels: [dom.mainLayout, document.querySelector(".topbar")],
+      prepareInstall: async () => {
+        if (lanSubmitBusy || isWorkspaceDirtyUnsaved()) return false;
+        if (isWorkspaceDirtyVsBaseline()) await flushPersistActiveWorkspace();
+        return !isWorkspaceDirtyVsBaseline();
+      }
+    });
     wireAboutAdminUi();
 
     if (dom.appModeLocal) {
@@ -8103,6 +8622,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       state.backgroundImage = null;
       state.backgroundName = "";
       state.backgroundSourceLabel = "";
+      delete state.config.DeviceImageUrl;
       if (dom.inputBgFile) dom.inputBgFile.value = "";
       refreshBackgroundSourceLabel();
       renderWatchface();

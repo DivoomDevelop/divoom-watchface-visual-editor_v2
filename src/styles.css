@@ -75,6 +75,24 @@ body.page-root {
   margin-top: 10px;
 }
 
+.desktop-update-banner:not([hidden]) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--accent);
+  background: var(--accent-tint);
+  color: var(--text-strong);
+}
+
+.desktop-update-banner p {
+  margin: 0;
+  font-weight: 600;
+}
+
 .app-mode-strip {
   flex-shrink: 0;
   display: flex;
@@ -939,6 +957,112 @@ button:disabled {
   gap: 10px;
 }
 
+.lan-submission-dialog {
+  width: min(460px, calc(100vw - 28px));
+  max-width: none;
+}
+
+.lan-review-dialog {
+  width: min(540px, calc(100vw - 28px));
+  max-width: none;
+}
+
+.lan-review-inner {
+  padding: 18px 20px;
+}
+
+.lan-submission-dialog [hidden],
+.lan-review-dialog [hidden] {
+  display: none;
+}
+
+.lan-share-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.lan-share-option input {
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+
+.lan-share-note {
+  margin: 8px 0 16px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.lan-dialog-error {
+  color: #b63242;
+  font-size: 13px;
+}
+
+.lan-submission-dialog textarea,
+.lan-review-dialog select {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 8px 10px;
+  border-radius: 6px;
+}
+
+.lan-submission-dialog textarea {
+  resize: vertical;
+}
+
+.lan-review-status-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--bg);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.lan-review-status-row dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.lan-review-records {
+  max-height: min(42vh, 360px);
+  overflow-y: auto;
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+}
+
+.lan-review-records:empty {
+  margin: 0;
+}
+
+.lan-review-records li {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+  font-size: 13px;
+}
+
+.lan-review-records time {
+  margin-inline-start: 10px;
+  color: var(--muted);
+}
+
+.lan-review-records p {
+  margin: 5px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .lan-message-dialog__inner {
   padding: 22px 24px 18px;
 }
@@ -948,6 +1072,14 @@ button:disabled {
   text-align: center;
   font-size: 15px;
   line-height: 1.5;
+}
+
+.lan-message-dialog--report .lan-message-dialog__body {
+  max-height: min(52vh, 30rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  text-align: start;
+  white-space: pre-wrap;
 }
 
 .lan-message-dialog__actions {

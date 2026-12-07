@@ -136,11 +136,12 @@ function createChinaStoreApiMiddleware() {
   });
   const target = defaultChinaApiTarget.replace(/\/$/, "");
   return function divoomChinaApiProxy(req, res, next) {
-    if (!req.url?.startsWith("/divoom-china-api")) return next();
-    const pathOnly = req.url.replace(/^\/divoom-china-api/, "") || "/";
-    req.url = pathOnly;
-    proxy.web(req, res, { target }, (err) => {
-      console.error("[divoom-china-api]", err?.message || err);
+    const review = req.url?.startsWith("/divoom-china-review-api/");
+    if (!review && !req.url?.startsWith("/divoom-china-api/")) return next();
+    const prefix = review ? "/divoom-china-review-api" : "/divoom-china-api";
+    req.url = req.url.slice(prefix.length);
+    proxy.web(req, res, { target: review ? "https://appchina.divoom-gz.com" : target }, (err) => {
+      console.error(prefix, err?.message || err);
       if (!res.headersSent) {
         res.statusCode = 502;
         res.end("Bad Gateway");
