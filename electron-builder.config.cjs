@@ -4,7 +4,7 @@ module.exports = {
   asar: true,
   electronDist: process.platform === "win32" ? "node_modules/electron/dist" : undefined,
   directories: { output: "out-desktop" },
-  files: ["package.json", "desktop/**/*", "build/icon.png", "dist/**/*", "!dist/start-local-preview.cmd"],
+  files: ["package.json", "desktop/**/*", "build/icon.png", "dist/**/*"],
   win: {
     icon: "build/icon.ico",
     target: "nsis",

@@ -16,7 +16,6 @@ function visit(directory) {
     if (entry.isDirectory()) { visit(absolute); continue; }
     if (!entry.isFile()) throw new Error(`Unsupported public resource: ${absolute}`);
     const relative = path.relative(publicRoot, absolute).split(path.sep).join("/");
-    if (relative === "start-local-preview.cmd") continue;
     const source = fs.readFileSync(absolute);
     const bundled = fs.readFileSync(path.join(distRoot, relative));
     if (!source.equals(bundled)) throw new Error(`Bundled resource differs: ${relative}`);

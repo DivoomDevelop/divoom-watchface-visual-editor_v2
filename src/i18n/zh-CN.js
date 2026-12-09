@@ -39,7 +39,7 @@ const zhCN = Object.freeze({
   "ui.label.bgSourcePath": "底图路径",
   "ui.bg.localFileHint": "本地文件 ({name})",
   "ui.fileProtocol.title": "无法以「仅双击 index.html」的方式加载字体与模板",
-  "ui.fileProtocol.body": "Chrome、Edge 等浏览器会禁止 file:// 页面读取同目录下的 font、template 等资源。请改用：本文件夹中的 start-local-preview.cmd（将自动打开浏览器，需已安装 Python 3）；或在含有 package.json 的项目根目录运行 npm run preview。",
+  "ui.fileProtocol.body": "请使用 TimeFrame 桌面应用打开编辑器。开发时，可在项目根目录运行 npm run preview，通过 HTTP 加载字体和模板。",
   "ui.fileProtocol.dismiss": "知道了",
   "ui.placeholder.configJson": "{\"ClockId\":523,\"ItemList\":[...]}",
 

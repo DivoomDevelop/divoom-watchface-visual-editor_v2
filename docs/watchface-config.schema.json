@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://divoomdevelop.github.io/divoom-watchface-visual-editor_v2/schemas/watchface-config.schema.json",
+  "$id": "https://raw.githubusercontent.com/DivoomDevelop/divoom-watchface-visual-editor_v2/main/docs/watchface-config.schema.json",
   "title": "Divoom watchface config (editor JSON)",
   "type": "object",
   "additionalProperties": true,

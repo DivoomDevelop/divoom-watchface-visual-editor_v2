@@ -39,7 +39,7 @@ const enUS = Object.freeze({
   "ui.label.bgSourcePath": "Background image URL",
   "ui.bg.localFileHint": "Local file ({name})",
   "ui.fileProtocol.title": "Cannot load fonts/templates from a plain file:// page",
-  "ui.fileProtocol.body": "Chrome, Edge, and most browsers block file:// pages from reading font/, template/, and other files next to index.html. Use start-local-preview.cmd in this folder (opens the browser; needs Python 3), or run npm run preview from the project that contains package.json.",
+  "ui.fileProtocol.body": "Use the TimeFrame desktop application to open the editor. For development, run npm run preview from the project folder to serve fonts and templates over HTTP.",
   "ui.fileProtocol.dismiss": "OK",
   "ui.placeholder.configJson": "{\"ClockId\":523,\"ItemList\":[...]}",
 

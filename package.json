@@ -13,7 +13,6 @@
   "bugs": {
     "url": "https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/issues"
   },
-  "homepage": "https://divoomdevelop.github.io/divoom-watchface-visual-editor_v2/",
   "type": "module",
   "scripts": {
     "dev": "vite",
