@@ -169,25 +169,32 @@
     </div>
   </dialog>
 
-  <dialog id="lan-create-dialog" class="lan-dialog lan-submission-dialog" aria-labelledby="lan-create-title">
+  <dialog id="lan-create-dialog" class="lan-dialog lan-submission-dialog" aria-labelledby="lan-create-title" aria-describedby="lan-create-body">
     <form id="lan-create-form" novalidate>
-      <h3 id="lan-create-title" class="lan-dialog-title"></h3>
-      <p id="lan-create-body" class="lan-dialog-body"></p>
-      <label id="lan-share-option" class="lan-share-option">
-        <input id="lan-share-public" type="checkbox" aria-describedby="lan-share-note" />
-        <span id="lan-share-public-label"></span>
-      </label>
-      <p id="lan-share-note" class="lan-share-note" aria-live="polite"></p>
-      <label id="lan-share-preview-field" class="lan-dialog-field" hidden>
-        <span id="lan-share-preview-label"></span>
-        <input id="lan-share-preview" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="lan-share-preview-note" />
-        <span id="lan-share-preview-note" class="lan-share-note"></span>
-      </label>
-      <label id="lan-share-message-field" class="lan-dialog-field" hidden>
-        <span id="lan-share-message-label"></span>
-        <textarea id="lan-share-message" rows="3" maxlength="500" spellcheck="true"></textarea>
-      </label>
-      <p id="lan-share-error" class="lan-dialog-error" role="alert" hidden></p>
+      <header class="lan-submission-header">
+        <h3 id="lan-create-title" class="lan-dialog-title"></h3>
+        <p id="lan-create-body" class="lan-dialog-body"></p>
+      </header>
+      <div class="lan-submission-fields">
+        <label id="lan-share-option" class="lan-share-option">
+          <input id="lan-share-public" type="checkbox" aria-labelledby="lan-share-public-label" aria-describedby="lan-share-note" />
+          <span>
+            <span id="lan-share-public-label" class="lan-share-label"></span>
+            <span id="lan-share-note" class="lan-share-note" aria-live="polite"></span>
+          </span>
+        </label>
+        <label id="lan-share-message-field" class="lan-dialog-field" hidden>
+          <span id="lan-share-message-label" class="lan-share-label"></span>
+          <textarea id="lan-share-message" rows="3" maxlength="500" spellcheck="true" aria-errormessage="lan-share-error"></textarea>
+        </label>
+        <label id="lan-share-preview-field" class="lan-dialog-field" hidden>
+          <span id="lan-share-preview-label" class="lan-share-label"></span>
+          <input id="lan-share-preview" type="file" accept="image/jpeg,image/png,image/webp" aria-labelledby="lan-share-preview-label"
+            aria-describedby="lan-share-preview-note" aria-errormessage="lan-share-error" />
+          <span id="lan-share-preview-note" class="lan-share-note"></span>
+        </label>
+        <p id="lan-share-error" class="lan-dialog-error" role="alert" hidden></p>
+      </div>
       <div class="lan-dialog-actions">
         <button type="button" id="lan-create-cancel" class="btn-ghost"></button>
         <button type="submit" id="lan-create-submit" class="btn-primary"></button>

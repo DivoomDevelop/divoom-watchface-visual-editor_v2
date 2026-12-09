@@ -1,7 +1,7 @@
 {
   "name": "divoom-watchface-visual-editor-timeframe",
   "productName": "TimeFrame Watchface Editor",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Divoom TimeFrame watchface visual editor (800×1280)",
   "author": "DivoomDevelop",
   "main": "desktop/main.cjs",

@@ -958,8 +958,50 @@ button:disabled {
 }
 
 .lan-submission-dialog {
-  width: min(460px, calc(100vw - 28px));
+  --submission-inset: clamp(16px, 4vw, 24px);
+  box-sizing: border-box;
+  width: min(520px, calc(100vw - 28px));
   max-width: none;
+  max-height: calc(100dvh - 28px);
+}
+
+.lan-submission-dialog form {
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+.lan-submission-header {
+  padding: 22px var(--submission-inset) 0;
+}
+
+.lan-submission-header .lan-dialog-title {
+  margin: 0 0 6px;
+  color: var(--text-strong);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.lan-submission-header .lan-dialog-body {
+  margin: 0;
+}
+
+.lan-submission-fields {
+  display: grid;
+  gap: 16px;
+  padding: 16px var(--submission-inset) 20px;
+}
+
+.lan-submission-dialog .lan-dialog-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding: 14px var(--submission-inset);
+}
+
+.lan-submission-dialog .lan-dialog-actions button {
+  min-height: 38px;
+  padding: 8px 14px;
 }
 
 .lan-review-dialog {
@@ -977,15 +1019,49 @@ button:disabled {
 }
 
 .lan-share-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: 14px;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+  cursor: pointer;
 }
 
-.lan-share-option input {
-  margin: 3px 0 0;
+.lan-share-option:has(input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
+  background: var(--accent-tint);
+}
+
+.lan-share-option:has(input:disabled) {
+  cursor: default;
+}
+
+.lan-share-option input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  padding: 0;
   accent-color: var(--accent);
+}
+
+.lan-share-option input:focus {
+  box-shadow: none;
+}
+
+.lan-share-option input:focus-visible {
+  outline: 2px solid var(--selected);
+  outline-offset: 3px;
+}
+
+.lan-share-label {
+  display: block;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.45;
 }
 
 .lan-share-note {
@@ -995,9 +1071,57 @@ button:disabled {
   line-height: 1.5;
 }
 
+.lan-submission-dialog .lan-share-note {
+  display: block;
+  margin: 0;
+}
+
+.lan-share-option .lan-share-note {
+  margin-top: 3px;
+}
+
+.lan-submission-dialog .lan-dialog-field {
+  min-width: 0;
+  margin: 0;
+}
+
+.lan-submission-dialog input[type="file"] {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 6px;
+  font: inherit;
+}
+
+.lan-submission-dialog input[type="file"]::file-selector-button {
+  margin-inline-end: 8px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--text);
+  background: var(--bg-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.lan-submission-dialog input[type="file"]::file-selector-button:hover {
+  border-color: var(--line-strong);
+}
+
 .lan-dialog-error {
   color: #b63242;
   font-size: 13px;
+}
+
+.lan-submission-dialog .lan-dialog-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: #fff3f2;
+  line-height: 1.5;
+}
+
+.lan-submission-dialog [aria-invalid="true"] {
+  border-color: var(--danger);
 }
 
 .lan-submission-dialog textarea,

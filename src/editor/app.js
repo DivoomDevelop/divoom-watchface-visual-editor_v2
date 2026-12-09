@@ -5989,11 +5989,13 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   function refreshSubmissionOptions() {
     if (!lanSubmission) return;
     const { checking, preparing, support, mode, supportsPreview } = lanSubmission;
+    const requiresMessage = mode === "review" || (support && dom.lanSharePublic.checked);
     dom.lanSharePreviewField.hidden = !supportsPreview;
     setNodeText(dom.lanSharePreviewNote, t(mode === "review" ? "lan.share.previewKeep" : "lan.share.previewAuto"));
     dom.lanSharePublic.disabled = checking || preparing || !support;
-    dom.lanShareMessageField.hidden = mode !== "review";
-    dom.lanShareMessage.setAttribute("aria-required", String(mode === "review"));
+    dom.lanShareMessageField.hidden = !requiresMessage;
+    dom.lanShareMessage.setAttribute("aria-required", String(requiresMessage));
+    if (!requiresMessage) dom.lanShareMessage.removeAttribute("aria-invalid");
     dom.lanCreateSubmit.disabled = checking || preparing || (mode === "review" && !support);
     setNodeText(dom.lanShareNote, t(checking ? "lan.share.checking"
       : !support ? "lan.share.unsupported"
@@ -6056,9 +6058,13 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       control.focus();
       return null;
     };
-    const share = dom.lanSharePublic.checked;
-    const message = dom.lanShareMessage.value.trim();
-    if (view.mode === "review" && !message) return showError("lan.share.messageRequired", dom.lanShareMessage);
+    const share = view.support && dom.lanSharePublic.checked;
+    const requiresMessage = view.mode === "review" || share;
+    const message = requiresMessage ? dom.lanShareMessage.value.trim() : "";
+    if (requiresMessage && !message) {
+      const key = view.mode === "review" ? "lan.share.messageRequired" : "lan.share.createMessageRequired";
+      return showError(key, dom.lanShareMessage);
+    }
     let preview = null;
     const file = view.supportsPreview ? dom.lanSharePreview.files?.[0] : null;
     if (file) {
