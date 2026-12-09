@@ -6,13 +6,13 @@
 
 | Platform | Installer |
 | --- | --- |
-| Windows 64-bit | [Download Windows installer (.exe)](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/download/desktop-test-v0.1.2/TimeFrame-Watchface-Editor-0.1.2-win-x64-setup.exe) |
-| Mac — Apple silicon | [Download Apple silicon installer (.dmg)](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/download/desktop-test-v0.1.2/TimeFrame-Watchface-Editor-0.1.2-mac-arm64.dmg) |
-| Mac — Intel | [Download Intel installer (.dmg)](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/download/desktop-test-v0.1.2/TimeFrame-Watchface-Editor-0.1.2-mac-x64.dmg) |
+| Windows 64-bit | [Download Windows installer (.exe)](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/download/desktop-test-v0.1.3/TimeFrame-Watchface-Editor-0.1.3-win-x64-setup.exe) |
+| Mac — Apple silicon | [Download Apple silicon installer (.dmg)](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/download/desktop-test-v0.1.3/TimeFrame-Watchface-Editor-0.1.3-mac-arm64.dmg) |
+| Mac — Intel | [Download Intel installer (.dmg)](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/download/desktop-test-v0.1.3/TimeFrame-Watchface-Editor-0.1.3-mac-x64.dmg) |
 
 All installers include the 17 TimeFrame templates returned by `Device/GetDemoClockList` and their resources for offline use. These are test installers: Windows is unsigned; macOS is ad-hoc signed and not notarized.
 
-[Release notes and all downloads](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/tag/desktop-test-v0.1.2)
+[Release notes and all downloads](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/tag/desktop-test-v0.1.3)
 
 ## Desktop application
 
