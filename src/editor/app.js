@@ -1,3 +1,7 @@
+import {
+  createExternalRequestFields, externalRequestSnapshot, isRequestInterval, isRequestUrl, patchExternalRequestFields,
+  readExternalRequest, writeExternalRequest, DEFAULT_REQUEST_INTERVAL
+} from "./externalRequest.js";
 import { APP_BUILD_NUMBER } from "./appVersion.js";
 import { wireDesktopUpdateUi } from "./desktopUpdateUi.js";
 import { setTemplateThumbnail } from "./templateThumbnail.js";
@@ -2075,6 +2079,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     localWatchHint: byId("local-watch-hint"),
     localWatchfaceList: byId("local-watchface-list"),
     secCanvasTitle: byId("sec-canvas-title"),
+    requestUrl: byId("txt-request-url"),
+    requestTime: byId("txt-request-time"),
+    requestHelp: byId("request-help-dialog"),
     secBackgroundTitle: byId("sec-background-title"),
     secItemlistTitle: byId("sec-itemlist-title"),
     secEditorTitle: byId("sec-editor-title"),
@@ -2266,6 +2273,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   /** 「我的设计」当前条目 id（空 = 未绑定已命名保存） */
   let activeLocalWatchfaceId = "";
   let activeDeviceClockIds = {};
+  let syncedExternalRequests = {};
   let unboundLegacyClockId = 0;
   let lanSubmitBusy = false;
   let lanSubmission = null;
@@ -2734,6 +2742,14 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
     setNodeText(byId("sec-local-watch-title"), t("ui.sec.localWatch"));
     setNodeText(dom.secCanvasTitle, t("ui.sec.canvas"));
+    setNodeText(byId("sec-external-request"), t("ui.sec.externalRequest"));
+    setNodeText(byId("lbl-request-url"), t("ui.label.requestUrl"));
+    setNodeText(byId("lbl-request-time"), t("ui.label.requestTime"));
+    setNodeText(byId("btn-request-help"), t("request.help.open"));
+    setNodeText(byId("request-help-title"), t("ui.sec.externalRequest"));
+    setNodeText(byId("request-help-http"), t("request.help.http"));
+    setNodeText(byId("request-help-local"), t("request.help.local"));
+    setNodeText(byId("btn-request-help-close"), t("request.help.close"));
     setNodeText(dom.secBackgroundTitle, t("ui.sec.background"));
     setNodeText(dom.secItemlistTitle, t("ui.sec.items"));
     setNodeText(dom.secEditorTitle, t("ui.sec.editor"));
@@ -2889,6 +2905,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       ItemList: itemList,
       ItemIdList: itemIdList
     };
+    const request = readExternalRequest(base);
+    if (request.url !== undefined) writeExternalRequest(merged, request.url, request.seconds);
     if (tplAsset > 0) merged.TemplateAssetClockId = tplAsset;
     else delete merged.TemplateAssetClockId;
     return merged;
@@ -3175,6 +3193,11 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     refreshLanActionButtons();
   }
 
+  function captureExternalRequestSync() {
+    const device = resolveSelectedLanDeviceId();
+    if (device) syncedExternalRequests[device] = externalRequestSnapshot(state.config);
+  }
+
   function isLanBackgroundDirtyAgainstBaseline() {
     return state.backgroundImage !== lanBaselineBackground;
   }
@@ -3211,7 +3234,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       return;
     }
     const dirty = getLanDirtySnapshot() !== lanBaselineSignature;
-    if (applyBtn) applyBtn.disabled = !hasClockId || (!dirty && !revising);
+    const request = externalRequestSnapshot(state.config);
+    const requestPending = request !== null && request !== syncedExternalRequests[resolveSelectedLanDeviceId()];
+    if (applyBtn) applyBtn.disabled = !hasClockId || (!dirty && !revising && !requestPending);
     if (createBtn) createBtn.disabled = hasClockId;
     if (showClockBtn) {
       showClockBtn.hidden = !hasClockId;
@@ -3463,6 +3488,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       updatedAt: Date.now(),
       config: JSON.parse(JSON.stringify(state.config)),
       deviceClockIds: { ...activeDeviceClockIds },
+      syncedExternalRequests: { ...syncedExternalRequests },
       unboundLegacyClockId,
       cloudAssets: existing?.cloudAssets || false,
       backgroundDataUrl: bgUrl,
@@ -3498,6 +3524,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     const id = newWatchfaceId();
     activeLocalWatchfaceId = id;
     activeDeviceClockIds = {};
+    syncedExternalRequests = {};
     unboundLegacyClockId = 0;
     lanReviewRevision = null;
     state.config.ClockId = 0;
@@ -3751,6 +3778,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   async function restoreWorkspaceFromRecord(rec) {
     applyConfig(rec.config, t("localWatch.loaded", { name: rec.name }));
     activeDeviceClockIds = { ...(rec.deviceClockIds || {}) };
+    syncedExternalRequests = { ...(rec.syncedExternalRequests || {}) };
     unboundLegacyClockId = Object.keys(activeDeviceClockIds).length
       ? 0
       : toNum(rec.unboundLegacyClockId || rec.config?.ClockId, 0);
@@ -5069,20 +5097,20 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     return items;
   }
 
-  async function fetchLanEditableClockItemsOrThrow(clockPayload) {
+  async function fetchLanEditableClockOrThrow(clockPayload) {
     const data = await divoomJson("Device/GetLocalClockInfo", clockPayload);
     const items = resolveLanClockItemList(data);
     if (!items.length) {
       throw new Error(t("lan.err.precheckEmptyItemList"));
     }
-    return items;
+    return { data, items };
   }
 
   async function buildLanPatchPayloadMergedForMultipart() {
     syncItemIdList();
     const clockId = toNum(state.config.ClockId, 0);
     const clockSel = clockId > 0 ? { ClockId: clockId } : { UseCurrentDisplayClock: true };
-    const deviceItems = await fetchLanEditableClockItemsOrThrow(clockSel);
+    const { items: deviceItems } = await fetchLanEditableClockOrThrow(clockSel);
     const mergedItemList = mergeItemListImageAddrForLanPatch(state.config.ItemList, deviceItems);
     return {
       ...clockSel,
@@ -5180,6 +5208,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       NameCn: name,
       NameEn: name,
       ClockId: 0,
+      ...createExternalRequestFields(state.config),
       ItemIdList: [...state.config.ItemIdList]
     };
   }
@@ -6297,11 +6326,24 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         } else {
           if (!Array.isArray(watchface.ItemList) || !await ensureWorkspaceHandledBeforeSwitch("pick_other")) return;
           const name = watchface.Name || String(clockId);
+          const workspaceId = activeLocalWatchfaceId;
+          const workspaceSnapshot = getLanDirtySnapshot();
+          let request = readExternalRequest(watchface);
+          try {
+            const deviceConfig = await divoomJson("Device/GetLocalClockInfo", { ClockId: clockId }, AbortSignal.timeout(6000));
+            const deviceRequest = readExternalRequest(deviceConfig);
+            if (deviceRequest.url !== undefined) request = deviceRequest;
+          } catch {
+            // Reviewed designs may not have been downloaded to the device yet.
+          }
+          if (deviceId !== resolveSelectedLanDeviceId() || workspaceId !== activeLocalWatchfaceId ||
+              workspaceSnapshot !== getLanDirtySnapshot()) return;
           const record = {
             id: newWatchfaceId(), name, width: 800, height: 1280, cloudAssets: true,
             config: {
               ClockId: clockId, NameCn: name, NameEn: name, Desc: watchface.Desc,
               DeviceImageUrl: watchface.DeviceImageUrl || watchface.DeviceImageId || "",
+              ...(request.url !== undefined && { RequestUrlAddr: request.url, RequestTime: request.seconds }),
               ItemList: watchface.ItemList
             },
             deviceClockIds: { [deviceId]: clockId }
@@ -6377,9 +6419,16 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
    * 3) 否则纯字段调整（字号/坐标/颜色等）走 `/divoom_api` JSON，无第二段。
    *    （对应固件 `else { divoom_watchface_local_http_patch_local_clock_with_upload(json, NULL, 0) }` 分支。）
    */
-  async function loadLanPatchItems(clockSel, resubmitting) {
+  async function requireExternalRequestSupport() {
+    const capabilities = await divoomJson("Device/GetLanCapabilities", {}, AbortSignal.timeout(6000));
+    if (capabilities?.SupportsClockExternalRequest !== true) {
+      throw new Error(t("request.error.unsupported"));
+    }
+  }
+
+  async function loadLanPatchClock(clockSel, resubmitting) {
     try {
-      return await fetchLanEditableClockItemsOrThrow(clockSel);
+      return await fetchLanEditableClockOrThrow(clockSel);
     } catch (error) {
       // A server design may have been imported before this device downloaded it.
       if (!resubmitting || !/no local sys clock file|no local sys clock/i.test(errorToText(error))) throw error;
@@ -6387,7 +6436,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       for (let attempt = 0; attempt < 8; attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 750));
         try {
-          return await fetchLanEditableClockItemsOrThrow(clockSel);
+          return await fetchLanEditableClockOrThrow(clockSel);
         } catch (retryError) {
           if (!/no local sys clock file|no local sys clock/i.test(errorToText(retryError))) throw retryError;
         }
@@ -6397,7 +6446,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   }
 
   async function onLanApplyWatchfaceConfigClick(submission = null) {
-    if (lanSubmitBusy || toNum(state.config.ClockId, 0) <= 0) return;
+    if (lanSubmitBusy || toNum(state.config.ClockId, 0) <= 0 || !syncRequestInputs(true)) return;
     if (!state.config.ItemList.length) {
       alert(t("lan.err.emptyItemList"));
       return;
@@ -6412,18 +6461,23 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       const cloudFields = submission?.fields ?? (isReviewClockId(clockId)
         ? { ClassifyId: USER_CREATIONS_CLASSIFY_ID } : null);
       const preview = submission?.preview;
-      const deviceItems = await loadLanPatchItems(clockSel, Boolean(submission));
+      const { data: deviceConfig, items: deviceItems } = await loadLanPatchClock(clockSel, Boolean(submission));
+      const requestFields = patchExternalRequestFields(state.config, deviceConfig);
+      const requestChanged = Object.hasOwn(requestFields, "RequestUrlAddr");
+      if (requestChanged) await requireExternalRequestSupport();
       const userPickedLeafMap = collectLanUserPickedDispAssetLeaves();
       const cmp = computeLanItemPatchList(state.config.ItemList, deviceItems, userPickedLeafMap);
       const bgDirty = isLanBackgroundDirtyAgainstBaseline();
-      if (!cmp.replaceItems && !cmp.patches.length && !bgDirty && !submission) {
+      if (!cmp.replaceItems && !cmp.patches.length && !bgDirty && !submission && !requestChanged) {
         fontStore.log(t("lan.success.patch"));
         showLanCenteredMessage(t("lan.success.patch"));
+        captureExternalRequestSync();
         captureLanBaseline();
+        if (activeLocalWatchfaceId && externalRequestSnapshot(state.config) !== null) await flushPersistActiveWorkspace();
         return;
       }
 
-      const meta = { Command: "Device/PatchLocalClockInfo", ReturnCode: 0, ...clockSel, ...cloudFields };
+      const meta = { Command: "Device/PatchLocalClockInfo", ReturnCode: 0, ...clockSel, ...cloudFields, ...requestFields };
       let leafMap = new Map();
       if (cmp.replaceItems) {
         leafMap = collectLanBundlableDispAssetLeaves();
@@ -6455,6 +6509,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         ? lanQueueFeedback(result, submission.fields.ShareToOthers) || t("lan.share.syncFailed")
         : (result?.CloudSyncError ? t("lan.share.syncFailed") : t("lan.success.patch"));
       if (submission && result?.CloudSyncPending === true) lanReviewRevision = null;
+      captureExternalRequestSync();
       fontStore.log(feedback);
       showLanCenteredMessage(feedback);
       captureLanBaseline();
@@ -6468,7 +6523,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   }
 
   async function lanSubmitDeviceCreateWithName(name, submission) {
-    if (lanSubmitBusy || toNum(state.config.ClockId, 0) > 0) return;
+    if (lanSubmitBusy || toNum(state.config.ClockId, 0) > 0 || !syncRequestInputs(true)) return;
     if (!state.config.ItemList.length) {
       alert(t("lan.err.emptyItemList"));
       return;
@@ -6477,6 +6532,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     try {
       fontStore.log(t("lan.busy"));
       const baseMeta = buildCreateClockMetadata(name);
+      if (baseMeta.RequestUrlAddr) await requireExternalRequestSupport();
       const { items, leafMap, knownIssues } = prepareLanCreateAssets();
       const dialPack = await resolveLanMultipartDialSecondPart(leafMap, { preview: submission.preview, knownIssues });
       assertNonEmptyDialImageBlob(dialPack.blob);
@@ -6493,6 +6549,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       if (Number.isFinite(createdId) && createdId > 0) {
         activeDeviceClockIds = { ...activeDeviceClockIds, [resolveSelectedLanDeviceId()]: createdId };
         state.config.ClockId = createdId;
+        captureExternalRequestSync();
         refreshToolbarClockIdUi();
         rebuildItemEditor();
         feedback = t("lan.success.createClockIdApplied", { id: createdId });
@@ -6708,8 +6765,15 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   function applyConfig(raw, sourceLabel) {
     clearAllLocalDispAssets();
     activeDeviceClockIds = {};
+    syncedExternalRequests = {};
     lanReviewRevision = null;
     state.config = normalizeConfig(raw);
+    const request = readExternalRequest(state.config);
+    dom.requestUrl.value = request.url ?? "";
+    dom.requestTime.value = request.url || isRequestInterval(Number(state.config.RequestTime))
+      ? String(request.seconds) : "";
+    dom.requestUrl.setCustomValidity("");
+    dom.requestTime.setCustomValidity("");
     unboundLegacyClockId = toNum(state.config.ClockId, 0);
     if (sidebarBrowseMode === "local") state.config.ClockId = 0;
     state.previewTextOverrides.clear();
@@ -8551,6 +8615,35 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     onLocalConfigEdited();
   }
 
+  function syncRequestInputs(report = false) {
+    const url = dom.requestUrl.value.trim();
+    const raw = dom.requestTime.value.trim();
+    const seconds = raw ? Number(raw) : DEFAULT_REQUEST_INTERVAL;
+    const validUrl = isRequestUrl(url);
+    const validTime = !raw || (/^[0-9]+$/.test(raw) && isRequestInterval(seconds));
+    dom.requestUrl.setCustomValidity(validUrl ? "" : t("request.error.url"));
+    dom.requestTime.setCustomValidity(validTime ? "" : t("request.error.time"));
+    if (!validUrl || !validTime) {
+      if (report) (validUrl ? dom.requestTime : dom.requestUrl).reportValidity();
+      return false;
+    }
+
+    const previous = readExternalRequest(state.config);
+    if (url || previous.url !== undefined) {
+      if (previous.url !== url || previous.seconds !== seconds) {
+        writeExternalRequest(state.config, url, seconds);
+        onLocalConfigEdited();
+      }
+    } else if (raw && state.config.RequestTime !== seconds) {
+      state.config.RequestTime = seconds;
+      onLocalConfigEdited();
+    } else if (!raw && Object.hasOwn(state.config, "RequestTime")) {
+      delete state.config.RequestTime;
+      onLocalConfigEdited();
+    }
+    return true;
+  }
+
   function bindEvents() {
     wireLocalWatchDialogs();
     refreshDesktopUpdateUi = wireDesktopUpdateUi({
@@ -8562,6 +8655,23 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       }
     });
     wireAboutAdminUi();
+
+    for (const input of [dom.requestUrl, dom.requestTime]) {
+      input.addEventListener("input", () => syncRequestInputs());
+      input.addEventListener("change", () => syncRequestInputs(true));
+    }
+    byId("btn-request-help").addEventListener("click", () => {
+      const sample = {
+        AppName: "Environment",
+        DispData: [{ AppTitle: "Temperature", AppData: "23°C" }]
+      };
+      setNodeText(byId("request-help-http-example"), JSON.stringify(sample, null, 2));
+      setNodeText(byId("request-help-local-example"), JSON.stringify({
+        Command: "Device/UpdatePCParaInfo", ReturnCode: 0,
+        DeviceId: 123456789, ClockId: 60001, ...sample
+      }, null, 2));
+      dom.requestHelp.showModal();
+    });
 
     if (dom.appModeLocal) {
       dom.appModeLocal.addEventListener("click", () => {

@@ -327,6 +327,24 @@ body.page-root {
   color: var(--muted);
 }
 
+.request-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+dialog.request-help-dialog {
+  width: min(580px, calc(100vw - 32px));
+}
+
+.request-help-dialog pre {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: auto;
+}
+
 input,
 select,
 textarea,

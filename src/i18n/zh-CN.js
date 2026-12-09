@@ -21,6 +21,17 @@ const zhCN = Object.freeze({
   "ui.sec.items": "显示元素(ItemList)",
   "ui.sec.editor": "选中元素编辑",
 
+  "ui.sec.externalRequest": "外部请求",
+  "ui.label.requestUrl": "请求 URL（RequestUrlAddr）",
+  "ui.label.requestTime": "请求间隔（秒，RequestTime）",
+  "request.help.open": "使用说明",
+  "request.help.close": "关闭",
+  "request.help.http": "设备按设定间隔请求 HTTP(S) URL，最短 10 秒，留空时为 1800 秒。返回 JSON 中的 AppName 对应 APP_TITLE，DispData 按顺序对应各 APP_ITEM_DATA 元素，AppTitle 对应同序号的名称元素。",
+  "request.help.local": "将请求 URL 设为 localrequest 后，向 http://设备IP:9000/divoom_api 发送 JSON POST。将 DeviceId 和 ClockId 替换为目标设备 ID 和正在显示的表盘 ID。局域网推送模式不使用请求间隔。",
+  "request.error.url": "请输入不超过 240 字节的 HTTP(S) URL 或 localrequest。抖音粉丝专用地址不适用于外部请求。",
+  "request.error.time": "请输入 10 至 2147483647 之间的整数秒。",
+  "request.error.unsupported": "当前设备固件不支持表盘外部请求。请更新设备后重试。",
+
   "ui.label.loadConfig": "加载表盘配置(JSON)",
   "ui.label.pasteJson": "或粘贴 JSON",
   "ui.label.zoom": "缩放(%)",

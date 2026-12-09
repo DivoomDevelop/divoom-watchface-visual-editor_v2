@@ -89,6 +89,23 @@
       </section>
 
       <section class="card">
+        <h2 id="sec-external-request"></h2>
+        <div class="field-row">
+          <div class="request-label-row">
+            <label id="lbl-request-url" for="txt-request-url"></label>
+            <button id="btn-request-help" type="button" class="btn-ghost"
+              aria-haspopup="dialog" aria-controls="request-help-dialog"></button>
+          </div>
+          <input id="txt-request-url" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+            placeholder="https://example.com/watchface.json / localrequest" />
+        </div>
+        <div class="field-row">
+          <label id="lbl-request-time" for="txt-request-time"></label>
+          <input id="txt-request-time" type="text" inputmode="numeric" autocomplete="off" placeholder="1800" />
+        </div>
+      </section>
+
+      <section class="card">
         <h2 id="sec-canvas-title">2) 画布</h2>
         <div class="field-row">
           <label id="lbl-input-zoom" for="input-zoom">缩放(%)</label>
@@ -199,6 +216,17 @@
         <button type="button" id="lan-create-cancel" class="btn-ghost"></button>
         <button type="submit" id="lan-create-submit" class="btn-primary"></button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="request-help-dialog" class="lan-dialog request-help-dialog" aria-labelledby="request-help-title">
+    <h3 id="request-help-title" class="lan-dialog-title"></h3>
+    <p id="request-help-http" class="lan-dialog-body"></p>
+    <pre tabindex="0"><code id="request-help-http-example"></code></pre>
+    <p id="request-help-local" class="lan-dialog-body"></p>
+    <pre tabindex="0"><code id="request-help-local-example"></code></pre>
+    <form method="dialog" class="lan-dialog-actions">
+      <button id="btn-request-help-close" type="submit" class="btn-ghost"></button>
     </form>
   </dialog>
 

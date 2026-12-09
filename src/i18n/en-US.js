@@ -21,6 +21,17 @@ const enUS = Object.freeze({
   "ui.sec.items": "Display Items (ItemList)",
   "ui.sec.editor": "Selected Item Editor",
 
+  "ui.sec.externalRequest": "External request",
+  "ui.label.requestUrl": "Request URL (RequestUrlAddr)",
+  "ui.label.requestTime": "Request interval (seconds, RequestTime)",
+  "request.help.open": "Help",
+  "request.help.close": "Close",
+  "request.help.http": "The device polls the HTTP(S) URL at the configured interval. The minimum is 10 seconds and the default is 1800 seconds. AppName fills APP_TITLE. Entries in DispData fill the corresponding APP_ITEM_DATA elements in order, and AppTitle supplies the matching name.",
+  "request.help.local": "Set the URL to localrequest and send a JSON POST to http://DEVICE_IP:9000/divoom_api. Use the actual DeviceId and the ClockId of the displayed watch face. Incoming updates arrive independently of the polling interval.",
+  "request.error.url": "Enter an HTTP(S) URL of up to 240 bytes or localrequest. The dedicated Douyin follower endpoint is unavailable here.",
+  "request.error.time": "Enter a whole number from 10 to 2147483647 seconds.",
+  "request.error.unsupported": "This device firmware does not support external watchface requests. Update the device and try again.",
+
   "ui.label.loadConfig": "Load watchface config (JSON)",
   "ui.label.pasteJson": "Or paste JSON",
   "ui.label.zoom": "Zoom (%)",

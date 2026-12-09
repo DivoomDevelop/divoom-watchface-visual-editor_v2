@@ -5,7 +5,7 @@
 ## 本地路径（开发机）
 
 ```
-z:\allwinner\TimeFrameSpeaker\tina_t113_v5.0_speaker\platform\thirdparty\gui\lvgl-8\divoom_app1\src
+Z:\allwinner\tina_t113_v5.0\platform\thirdparty\gui\lvgl-8\divoom_app\src
 ```
 
 环境变量（可选）：`DIVOOM_FIRMWARE_SRC` 可指向上述目录，便于脚本或文档引用。
@@ -48,6 +48,16 @@ z:\allwinner\TimeFrameSpeaker\tina_t113_v5.0_speaker\platform\thirdparty\gui\lvg
 | `Device/GetClockInfoV3` | 表盘完整配置 | `templateSync.js` | 中国区服务器 |
 | `Device/GetSomeFontInfoV2` | 按 ID 拉取字体元数据 | `fontSync.js` | LAN 设备 |
 | `Device/GetTimeDialFontV2` | 全量字体目录 | `fontCloudSync.js` | 中国区服务器 |
+
+## 表盘外部请求
+
+固件通过 `Device/GetLanCapabilities` 的 `SupportsClockExternalRequest` 字段声明支持情况。编辑器在创建和更新表盘时传入 `RequestUrlAddr` 与 `RequestTime`。更新请求省略这两个字段时保留原配置，发送空 URL 时关闭外部请求。设备在表盘配置中保存并返回应用类型 33 的 `AppList`。
+
+设备按秒定时请求 HTTP(S) URL，最小间隔 10 秒，默认 1800 秒。响应示例为 `{"AppName":"Environment","DispData":[{"AppTitle":"Temperature","AppData":"23°C"}]}`。设计中可使用 `APP_TITLE` 和 `APP_ITEM_DATA1` 等元素显示这些值。
+
+将 URL 设为 `localrequest` 时，向设备端口 9000 的 `/divoom_api` 提交同结构的 JSON，并附上 `Command: "Device/UpdatePCParaInfo"`、整数 `DeviceId` 与整数 `ClockId`。推送只更新目标设备上已加载的对应表盘。`RequestTime` 在这种模式下不参与调度。
+
+编辑器限制请求 URL 为 240 个 UTF-8 字节，并拒绝会触发固件专用初始化的抖音粉丝地址。标准旧版类型 33 表盘支持读回和迁移，含预置标题、请求头或自定义规则等专用配置的表盘保留原 App。云端刷新沿用已保存的本机 URL 和间隔，也保留显式清空状态。
 
 ## 本地资源布局（与固件命名对齐）
 
