@@ -2076,6 +2076,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     templateDownloadStatus: byId("template-download-status"),
     browseTemplateToolbarHint: byId("browse-template-toolbar-hint"),
     btnNewWatchface: byId("btn-new-watchface"),
+    btnImportWatchface: byId("btn-import-watchface"),
+    inputImportWatchfaceJson: byId("input-import-watchface-json"),
     localWatchHint: byId("local-watch-hint"),
     localWatchfaceList: byId("local-watchface-list"),
     secCanvasTitle: byId("sec-canvas-title"),
@@ -2755,6 +2757,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     setNodeText(dom.secEditorTitle, t("ui.sec.editor"));
 
     if (dom.btnNewWatchface) setNodeText(dom.btnNewWatchface, t("ui.btn.newWatchface"));
+    setNodeText(dom.btnImportWatchface, t("ui.btn.importWatchface"));
     setNodeText(dom.lblTemplateCategory, t("ui.sec.templateCategory"));
     if (dom.appModeStrip) dom.appModeStrip.setAttribute("aria-label", t("ui.aria.appModeTabs"));
     if (dom.templateCategoryRail) dom.templateCategoryRail.setAttribute("aria-label", t("ui.aria.templateCategoryRail"));
@@ -3330,12 +3333,12 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       const applyTpl = mode === "apply_template";
       const newWatchface = mode === "new_watchface";
       const duplicateWatchface = mode === "duplicate_watchface";
+      const importing = mode === "import_watchface";
+      const canCancel = blocking || applyTpl || newWatchface || duplicateWatchface || importing;
 
-      if (dom.localSaveNamedLater)
-        dom.localSaveNamedLater.hidden = blocking || applyTpl || newWatchface || duplicateWatchface;
+      if (dom.localSaveNamedLater) dom.localSaveNamedLater.hidden = canCancel;
       if (dom.localSaveNamedDiscard) dom.localSaveNamedDiscard.hidden = !blocking;
-      if (dom.localSaveNamedCancel)
-        dom.localSaveNamedCancel.hidden = !(blocking || applyTpl || newWatchface || duplicateWatchface);
+      if (dom.localSaveNamedCancel) dom.localSaveNamedCancel.hidden = !canCancel;
 
       if (blocking) {
         setNodeText(dom.localSaveNamedTitle, t("localWatch.dialog.titleBlocking"));
@@ -3356,6 +3359,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         setNodeText(dom.localSaveNamedTitle, t("localWatch.dialog.titleDuplicate"));
         const srcNm = context?.sourceName ? String(context.sourceName) : "";
         setNodeText(dom.localSaveNamedBody, t("localWatch.dialog.bodyDuplicate", { name: srcNm }));
+      } else if (importing) {
+        setNodeText(dom.localSaveNamedTitle, t("localWatch.dialog.titleImport"));
+        setNodeText(dom.localSaveNamedBody, t("localWatch.dialog.bodyImport"));
       } else {
         setNodeText(dom.localSaveNamedTitle, t("localWatch.dialog.titleFirst"));
         setNodeText(dom.localSaveNamedBody, t("localWatch.dialog.bodyFirst"));
@@ -3375,7 +3381,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
       if (dom.localSaveNamedInput) {
         dom.localSaveNamedInput.value =
-          newWatchface || duplicateWatchface ? "" : getClockDisplayName(state.config) || "";
+          context?.defaultName ?? (newWatchface || duplicateWatchface ? "" : getClockDisplayName(state.config));
       }
       dom.localSaveNamedDialog?.showModal();
       window.requestAnimationFrame(() => {
@@ -3491,6 +3497,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       syncedExternalRequests: { ...syncedExternalRequests },
       unboundLegacyClockId,
       cloudAssets: existing?.cloudAssets || false,
+      ...(existing?.importedAssets && { importedAssets: true }),
       backgroundDataUrl: bgUrl,
       thumbnailDataUrl: captureWorkspaceThumbnail() || existing?.thumbnailDataUrl || "",
       backgroundName: state.backgroundName || "",
@@ -3777,6 +3784,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
   async function restoreWorkspaceFromRecord(rec) {
     applyConfig(rec.config, t("localWatch.loaded", { name: rec.name }));
+    const config = state.config;
     activeDeviceClockIds = { ...(rec.deviceClockIds || {}) };
     syncedExternalRequests = { ...(rec.syncedExternalRequests || {}) };
     unboundLegacyClockId = Object.keys(activeDeviceClockIds).length
@@ -3847,11 +3855,14 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     }
 
     if (rec.cloudAssets) await restoreCloudReviewAssets();
+    const missingAssets = rec.importedAssets ? await restoreImportedWatchfaceAssets(config) : [];
+    if (state.config !== config) return [];
     rebuildItemEditor();
     renderWatchface();
     applyCanvasZoom();
     captureLanBaseline();
     syncWorkspaceBaseline();
+    return missingAssets;
   }
 
   async function loadLocalWatchfaceById(id) {
@@ -3930,6 +3941,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       name: nm,
       updatedAt: Date.now(),
       config: newConfig,
+      ...(src.importedAssets && { importedAssets: true }),
       backgroundDataUrl: src.backgroundDataUrl || "",
       thumbnailDataUrl: src.thumbnailDataUrl || "",
       backgroundName: src.backgroundName || "",
@@ -3947,6 +3959,103 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     namingPromptDismissed = true;
     refreshLocalWatchfaceListUi();
     fontStore.log(t("localWatch.duplicatedAs", { name: nm }));
+  }
+
+  async function loadImportedWatchfaceAsset(address) {
+    const leaf = basename(address);
+    const bundled = bundledTemplateCatalog.ClockList
+      .map(row => Object.hasOwn(row.assets || {}, address) ? row.assets[address] : "")
+      .find(Boolean);
+    const paths = bundled ? [bundled] : [];
+    if (leaf && leaf !== "." && leaf !== ".." && !/^[\w+.-]+:|^[/\\]{2}/.test(address)) {
+      const file = encodeURIComponent(leaf);
+      paths.push(file, `assets/${file}`, `template/15/${file}`, `template/29/${file}`,
+        `template/33/${file}`, `template/demo/assets/${file}`);
+    }
+    for (const path of paths) {
+      try {
+        return await loadLocalAssetFromUrl(withBase(path), leaf);
+      } catch {
+        // Try the next bundled location.
+      }
+    }
+    return null;
+  }
+
+  async function restoreImportedWatchfaceAssets(config) {
+    const missing = new Set();
+    const background = String(config.DeviceImageUrl || "").trim();
+    if (!state.backgroundImage && background) {
+      const asset = await loadImportedWatchfaceAsset(background);
+      if (state.config !== config) {
+        releaseStandaloneAsset(asset);
+        return [];
+      }
+      if (state.backgroundImage || String(config.DeviceImageUrl || "").trim() !== background) {
+        releaseStandaloneAsset(asset);
+      } else if (asset) {
+        setBackgroundFromAsset(asset);
+        state.backgroundSourceLabel = asset.sourceUrl;
+        refreshBackgroundSourceLabel();
+      } else missing.add(background);
+    }
+    for (const item of config.ItemList) {
+      const address = item.image_addr.trim();
+      if (!address) continue;
+      const asset = await loadImportedWatchfaceAsset(address);
+      if (state.config !== config || item.image_addr.trim() !== address ||
+          !config.ItemList.includes(item) || getLocalDispAsset(item)) {
+        releaseStandaloneAsset(asset);
+        if (state.config !== config) break;
+        continue;
+      }
+      if (asset) {
+        asset.fromLocalPick = !isServerWatchfaceAsset(address);
+        setLocalDispAsset(item, asset);
+      } else missing.add(address);
+    }
+    return [...missing];
+  }
+
+  async function importWatchfaceFromFile(file) {
+    const text = await file.text();
+    if (sidebarBrowseMode === "template" || dom.localSaveNamedDialog?.open) return;
+    let raw;
+    try {
+      raw = JSON.parse(text);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    if (!Array.isArray(raw?.ItemList)) {
+      showLanCenteredMessage(t("localWatch.import.invalid"));
+      return;
+    }
+    const result = await openLocalSaveNamedDialog({
+      mode: "import_watchface",
+      context: { defaultName: localizedDualName(raw.NameCn, raw.NameEn, stripExt(file.name)) }
+    });
+    if (result.action !== "save" || !await ensureWorkspaceHandledBeforeSwitch("import")) return;
+
+    const name = result.name;
+    const config = { ...raw, ClockId: 0, NameCn: name, NameEn: name };
+    delete config.TemplateAssetClockId;
+    const rec = {
+      id: newWatchfaceId(), name, config, importedAssets: true,
+      width: 800, height: 1280, zoom: state.zoom
+    };
+    upsert(rec);
+    window.clearTimeout(autosaveTimer);
+    activeLocalWatchfaceId = rec.id;
+    setLastActiveId(rec.id);
+    namingPromptDismissed = true;
+    dom.inputBgFile.value = "";
+    const missing = await restoreWorkspaceFromRecord(rec);
+    if (activeLocalWatchfaceId !== rec.id || sidebarBrowseMode !== "local") return;
+    await flushPersistActiveWorkspace();
+    fontStore.log(t("localWatch.savedAs", { name }));
+    if (missing.length) {
+      showLanCenteredMessage(t("localWatch.import.missing", { name, assets: missing.join(", ") }));
+    }
   }
 
   async function startNewBlankWatchface() {
@@ -8694,6 +8803,20 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         void startNewBlankWatchface();
       });
     }
+    dom.btnImportWatchface?.addEventListener("click", () => dom.inputImportWatchfaceJson?.click());
+    dom.inputImportWatchfaceJson?.addEventListener("change", async (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file || dom.btnImportWatchface.disabled) return;
+      dom.btnImportWatchface.disabled = true;
+      try {
+        await importWatchfaceFromFile(file);
+      } catch (error) {
+        showLanCenteredMessage(t("localWatch.import.failed", { message: errorToText(error) }));
+      } finally {
+        dom.btnImportWatchface.disabled = false;
+      }
+    });
 
     if (dom.selectTemplateCategory) {
       dom.selectTemplateCategory.addEventListener("change", () => {

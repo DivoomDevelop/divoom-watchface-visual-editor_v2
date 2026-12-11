@@ -226,8 +226,85 @@ app.whenReady().then(async () => {
       }
       return { previewReadOnly: true, apply: true, doubleClick: true };
     })()`);
+    const imported = await window.webContents.executeJavaScript(`(async () => {
+      const byId = id => document.getElementById(id);
+      async function until(check, label) {
+        for (let i = 0; i < 200; i++) {
+          const value = check();
+          if (value) return value;
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        throw new Error('Timed out: ' + label);
+      }
+      const rows = () => JSON.parse(localStorage.getItem('divoom_local_watchfaces_v1') || '[]');
+      const button = byId('btn-import-watchface');
+      const input = byId('input-import-watchface-json');
+      const naming = byId('local-save-named-dialog');
+      const message = byId('lan-message-dialog');
+      let pickerOpened = false;
+      input.addEventListener('click', event => { event.preventDefault(); pickerOpened = true; }, { once: true });
+      button.click();
+      if (!pickerOpened || !input.accept.includes('.cfg')) throw new Error('Import button did not open the file picker');
+      const pick = (text, name) => {
+        const files = new DataTransfer();
+        files.items.add(new File([text], name));
+        input.files = files.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      const before = JSON.stringify(rows());
+      for (const invalid of ['{', '{}']) {
+        pick(invalid, 'invalid.json');
+        await until(() => message.open && !button.disabled, 'invalid import message');
+        if (naming.open || JSON.stringify(rows()) !== before) throw new Error('Invalid import changed the library');
+        byId('lan-message-dialog-ok').click();
+      }
+      const cfg = await fetch('/template/config/32.cfg').then(response => response.json());
+      const [image, secondImage] = cfg.ItemList.filter(item => item.image_addr);
+      cfg.ItemList = [image, { ...secondImage, image_addr: 'missing-import-image.png' }];
+      cfg.TemplateAssetClockId = cfg.ClockId;
+      const payload = JSON.stringify(cfg);
+      pick(payload, 'import-test.cfg');
+      await until(() => naming.open, 'import naming dialog');
+      if (![cfg.NameCn, cfg.NameEn].includes(byId('local-save-named-input').value)) throw new Error('Import did not suggest a name');
+      byId('local-save-named-cancel').click();
+      await until(() => !button.disabled, 'cancel import');
+      if (JSON.stringify(rows()) !== before || byId('txt-clock-title').textContent !== 'TimeFrame Double Click Copy') {
+        throw new Error('Cancelled import changed the workspace');
+      }
+      pick(payload, 'import-test.cfg');
+      await until(() => naming.open, 'reselect same file');
+      const title = 'TimeFrame Imported Design';
+      const importedRow = () => rows().find(row => row.name === title);
+      byId('local-save-named-input').value = title;
+      byId('local-save-named-submit').click();
+      await until(() => message.open && !button.disabled, 'import result');
+      const saved = importedRow();
+      if (!saved?.thumbnailDataUrl || saved.config.ClockId !== 0 || saved.config.TemplateAssetClockId ||
+          rows().length !== JSON.parse(before).length + 1 || byId('txt-clock-title').textContent !== title ||
+          byId('bg-resource-preview').hidden || !document.querySelector('.asset-info-body')?.textContent.includes('/template/demo/assets/') ||
+          !byId('lan-message-dialog-body').textContent.includes('missing-import-image.png')) {
+        throw new Error('Imported configuration or resources were not loaded correctly');
+      }
+      byId('lan-message-dialog-ok').click();
+      const x = document.querySelector('input[data-key="x"]');
+      x.value = '51';
+      x.dispatchEvent(new Event('input', { bubbles: true }));
+      await until(() => importedRow().config.ItemList[0].x === 51, 'imported design autosave');
+      return true;
+    })()`);
+    await window.loadURL(origin);
+    assert.equal(await window.webContents.executeJavaScript(`(async () => {
+      for (let i = 0; i < 200; i++) {
+        if (document.getElementById('txt-clock-title')?.textContent === 'TimeFrame Imported Design' &&
+            document.querySelector('input[data-key="x"]')?.value === '51' &&
+            !document.getElementById('bg-resource-preview').hidden &&
+            document.querySelector('.asset-info-body')?.textContent.includes('/template/demo/assets/')) return true;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      return false;
+    })()`), true, 'Imported design did not reopen with its edits and images');
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ ...result, restored: true, responsive: true, portrait, applied, screenshots: profile }));
+    console.log(JSON.stringify({ ...result, restored: true, responsive: true, portrait, applied, imported, screenshots: profile }));
   } catch (error) {
     console.error(error);
     if (errors.length) console.error(errors);
