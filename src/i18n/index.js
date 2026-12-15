@@ -1,3 +1,4 @@
+import componentLabels from "./componentLabels.js";
 import enUS from "./en-US.js";
 import zhCN from "./zh-CN.js";
 import jaJP from "./ja-JP.js";
@@ -85,7 +86,7 @@ export function t(key, params) {
   const table = CATALOGS[locale] || CATALOGS["en-US"];
   const fallback = CATALOGS["en-US"];
   const zhFallback = CATALOGS["zh-CN"];
-  let text = table[key] ?? fallback[key] ?? zhFallback[key] ?? key;
+  let text = table[key] ?? componentLabels[locale]?.[key] ?? fallback[key] ?? componentLabels["en-US"]?.[key] ?? zhFallback[key] ?? key;
   if (params && typeof params === "object") {
     text = text.replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? `{${name}}`));
   }

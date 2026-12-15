@@ -1322,76 +1322,239 @@ button:disabled {
 }
 
 .font-pending-dialog {
-  width: min(520px, 92vw);
-  max-height: 85vh;
+  width: min(540px, 100vw - 24px);
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: clamp(14px, 4vw, 24px);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.font-pending-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.font-pending-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.font-pending-icon {
+  flex: none;
+  width: 46px;
+  line-height: 46px;
+  text-align: center;
+  border-radius: 11px;
+  background: #ffebe3;
+  color: var(--accent-strong);
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.font-pending-header .lan-dialog-title {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 20px;
+}
+
+.font-pending-hint {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 4px 0 0;
+  color: #64707e;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.font-pending-hint svg { flex: none; }
+.font-pending-dialog:has(.font-pending-list:empty) .font-pending-hint svg,
+.font-pending-list:empty,
+.font-download-feedback:has(#font-download-status:empty) { display: none; }
+
+.font-pending-toolbar:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#font-pending-selection { margin-right: auto; }
+
+.font-pending-toolbar button {
+  padding: 6px 9px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: #c54620;
+}
+
+.font-pending-toolbar button + button {
+  border-radius: 0;
+  border-left: 1px solid var(--line);
 }
 
 .font-pending-list {
   list-style: none;
-  margin: 0.5rem 0 0.75rem;
+  margin: 0;
   padding: 0;
-  max-height: min(48vh, 420px);
-  overflow: auto;
-  border: 1px solid var(--border-subtle, #2e3f61);
-  border-radius: 8px;
+  min-height: 64px;
+  max-height: 322px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
 }
 
-.font-pending-list li {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
-  padding: 0.45rem 0.6rem;
-  border-bottom: 1px solid var(--border-subtle, #243049);
-}
-
-.font-pending-list li:last-child {
-  border-bottom: none;
-}
+.font-pending-list li + li { border-top: 1px solid var(--line); }
 
 .font-pending-list label {
-  display: flex;
-  flex: 1;
-  gap: 0.5rem;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  min-height: 63px;
+  padding: 9px 16px;
   cursor: pointer;
-  font-size: 0.88rem;
-  line-height: 1.35;
 }
 
-.font-pending-list .font-pending-id {
-  font-family: ui-monospace, monospace;
-  color: var(--text-muted, #8fa5ce);
-  min-width: 2.5rem;
+.font-pending-list label:has(:enabled):hover { background: #fff8f4; }
+.font-pending-list label:has(:disabled) { cursor: default; }
+
+.font-pending-list input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: inherit;
 }
 
-.font-pending-list .font-pending-meta {
-  flex: 1;
+@media (forced-colors: none) {
+  .font-pending-list input[type="checkbox"] {
+    appearance: none;
+    border-radius: 4px;
+    border-color: #abb4bf;
+  }
+
+  .font-pending-list input:checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .font-pending-list input:checked::after {
+    content: "";
+    display: block;
+    width: 4px;
+    height: 8px;
+    margin: 1px auto;
+    border: solid white;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+  }
 }
 
-.font-pending-list .font-pending-badge {
-  font-size: 0.75rem;
-  padding: 0.1rem 0.35rem;
-  border-radius: 4px;
+.font-pending-name,
+.font-download-feedback:has(progress:not([hidden])) #font-download-status {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 600;
 }
 
-.font-pending-list .font-pending-badge.is-missing {
-  background: rgba(255, 154, 168, 0.15);
-  color: #ff9aa8;
+.font-pending-meta {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: #64707e;
+  word-spacing: 4px;
 }
 
-.font-pending-list .font-pending-badge.is-file_missing {
-  background: rgba(255, 200, 120, 0.15);
-  color: #ffc878;
+.font-pending-badge {
+  font-size: 12px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: #ffedea;
+  color: #a63d30;
 }
 
-.font-pending-list .font-pending-badge.is-outdated {
-  background: rgba(120, 180, 255, 0.15);
-  color: #9ec5ff;
+.font-pending-badge.is-file_missing {
+  background: #fff3da;
+  color: #905200;
 }
 
-.font-pending-toolbar {
-  margin-top: 0.25rem;
+.font-pending-badge.is-outdated {
+  background: #ebf2ff;
+  color: #2959a3;
+}
+
+.font-download-feedback {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 9px;
+  margin-top: 18px;
+  font-size: 13px;
+}
+
+#font-download-count { color: #596575; }
+
+#font-download-progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 7px;
+  border: none;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  accent-color: var(--accent);
+  appearance: none;
+}
+
+#font-download-progress::-webkit-progress-bar { background: var(--line); }
+#font-download-progress::-webkit-progress-value { background: var(--accent); border-radius: inherit; }
+
+.font-pending-dialog .lan-dialog-actions {
+  margin-top: 20px;
+  flex-wrap: wrap;
+}
+
+.font-pending-dialog .lan-dialog-actions button {
+  min-width: 80px;
+  min-height: 38px;
+  padding: 8px 18px;
+}
+
+.font-pending-dialog [aria-busy="true"] { opacity: 1; }
+.font-pending-dialog [aria-busy="true"]::before {
+  content: "";
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 8px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #ffffff70;
+  border-top-color: white;
+  border-radius: 50%;
+  animation: font-download-spin 0.8s linear infinite;
+}
+
+@keyframes font-download-spin { to { transform: rotate(1turn); } }
+
+@media (max-width: 460px) {
+  .font-pending-list label { gap: 9px; padding-inline: 10px; }
+  .font-pending-badge { font-size: 11px; padding: 3px 5px; }
+  .font-pending-dialog .lan-dialog-actions button { padding-inline: 12px; }
+}
+
+@media (max-width: 380px) {
+  .font-pending-list label { grid-template-columns: 17px minmax(0, 1fr); row-gap: 4px; }
+  .font-pending-badge { grid-column: 2; justify-self: start; }
 }
 
 .template-download-dialog {

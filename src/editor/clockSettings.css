@@ -1,0 +1,13 @@
+.tf-settings,.tf-errors{grid-column:1/-1;display:grid;gap:8px;min-width:0}
+.tf-settings{padding:12px;border:1px solid #8794ac52;border-radius:10px;font-size:13px}
+.tf-settings :is(input,textarea,select){width:100%;min-width:0;box-sizing:border-box}
+.tf-settings textarea{resize:vertical;min-height:54px;font:inherit;color:inherit;background:transparent}
+.tf-settings small{display:block;opacity:.8;line-height:1.55;overflow-wrap:anywhere}
+.tf-settings button,.tf-errors button{font:inherit;color:inherit;background:transparent;padding:7px;border:1px solid #8794ac66;border-radius:7px;cursor:pointer}
+.tf-settings button:hover,.tf-settings button.chosen{border-color:#ce942c;background:#ffbc311c}
+.tf-settings button:disabled{opacity:.5}
+.tf-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:7px;max-height:330px;overflow:auto}
+.tf-cards img{width:100%;height:80px;object-fit:contain;display:block;margin-bottom:5px}
+.tf-errors:not(:empty){margin:8px 0;padding:7px;background:#ffb0201c;border-left:3px solid #d69325;max-height:140px;overflow:auto;font-size:12px}
+.tf-errors button{text-align:left;line-height:1.5}
+.tf-errors button:first-child{border:0}

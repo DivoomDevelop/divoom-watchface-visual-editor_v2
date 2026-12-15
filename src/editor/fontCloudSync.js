@@ -116,6 +116,7 @@ export async function downloadSelectedFontsToLocal({
       phase: "font",
       index: i + 1,
       total,
+      name: entry.name || `Font ${entry.id}`,
       message: `font ${entry.id} (${i + 1}/${total})`
     });
     try {

@@ -281,16 +281,30 @@
     </div>
   </dialog>
 
-  <dialog id="font-pending-dialog" class="lan-dialog font-pending-dialog">
-    <h3 id="font-pending-title" class="lan-dialog-title"></h3>
-    <p id="font-pending-hint" class="hint font-pending-hint"></p>
-    <div class="btn-row font-pending-toolbar">
+  <dialog id="font-pending-dialog" class="lan-dialog font-pending-dialog" aria-labelledby="font-pending-title" aria-describedby="font-pending-hint">
+    <header class="font-pending-header">
+      <span class="font-pending-icon" aria-hidden="true">Aa</span>
+      <div>
+        <h3 id="font-pending-title" class="lan-dialog-title"></h3>
+        <p class="font-pending-hint">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+          </svg>
+          <span id="font-pending-hint"></span>
+        </p>
+      </div>
+    </header>
+    <div id="font-pending-toolbar" class="font-pending-toolbar">
+      <span id="font-pending-selection" aria-live="polite"></span>
       <button id="btn-font-pending-select-all" type="button" class="btn-ghost"></button>
       <button id="btn-font-pending-select-none" type="button" class="btn-ghost"></button>
     </div>
     <ul id="font-pending-list" class="font-pending-list"></ul>
-    <progress id="font-download-progress" class="template-download-progress" max="100" value="0" hidden></progress>
-    <p id="font-download-status" class="template-download-status hint" aria-live="polite"></p>
+    <div class="font-download-feedback">
+      <span id="font-download-status" aria-live="polite"></span>
+      <span id="font-download-count"></span>
+      <progress id="font-download-progress" aria-labelledby="font-download-status" max="100" value="0" hidden></progress>
+    </div>
     <div class="lan-dialog-actions">
       <button type="button" id="btn-font-pending-cancel" class="btn-ghost"></button>
       <button type="button" id="btn-font-pending-download" class="btn-primary"></button>

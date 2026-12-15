@@ -93,7 +93,7 @@ export async function reconcilePendingFontItems(items, { loadFontInfo, checkFont
 
   const out = [];
   let removed = 0;
-  for (const item of items) {
+  for (let item of items) {
     if (item.status === "installed") {
       removed += 1;
       continue;

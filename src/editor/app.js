@@ -17,6 +17,8 @@ import {
 } from "../i18n/index.js";
 import {
   listWatchfaces,
+  visibleOnDevice,
+  cacheDeviceDesigns,
   upsert,
   removeWatchface,
   getWatchface,
@@ -25,6 +27,10 @@ import {
   newWatchfaceId,
   BUNDLED_STARTER_WATCHFACE_ID
 } from "./localWatchfacesStore.js";
+import * as tf from "./clockSettings.js";
+import {grips,hitGrip,transformBox} from "./canvasTransform.js";
+import { fontCatalog, defaultTextFont, invalidFontLayer } from "./deviceFonts.js";
+import { mountSettings, preview as drawSettingPreview, showIssues } from "./clockSettingsUi.js";
 import { resolveCdnFetchUrl } from "./cdnAssets.js";
 import { isDevSyncApiAvailable, saveClassifyCacheViaApi } from "./devSyncApi.js";
 import { createDivoomChinaStoreJson } from "./divoomCloudApi.js";
@@ -64,6 +70,7 @@ const ADMIN_UNLOCK_STORAGE_KEY = "divoom_editor_admin_unlocked_v1";
 const ADMIN_GATE_PASSWORD = "Divoom~!@#";
 
 const LAN_DEVICE_HARDWARE_WHITELIST = new Set([500, 510, 511, 512]);
+const HARDWARE_WITHOUT_LYRICS = new Set([510, 511, 512]);
 const LAN_DEVICE_HTTP_PORT = 9000;
 const USER_CREATIONS_CLASSIFY_ID = 62;
 /** 与固件 /create_local_clock、/patch_local_clock 第二段约定一致（参见 LAN Quick Reference：tarball 内 clock_bg.*）。 */
@@ -750,7 +757,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   const DEFAULT_ITEM = Object.freeze({
     size: 64,
     disp: 4,
-    font: 0,
+    font: 126,
     color_1: "#ffffff",
     color_2: "#000000",
     image_id: 0,
@@ -1632,6 +1639,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   }
 
   function dispComment(disp) {
+    if (tf.definition(Number(disp))) return tf.displayLabel(disp);
     const id = toNum(disp, NaN);
     if (!Number.isFinite(id)) return "";
     const zhText = String(DISP_COMMENT_ZH_MAP[id] || "").trim();
@@ -1657,6 +1665,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     "disp.cat.image",
     "disp.cat.pointerComponent",
     "disp.cat.text",
+    "disp.cat.album",
+    "tf.components",
     "disp.cat.other"
   ];
 
@@ -2055,6 +2065,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     fontPendingDialog: byId("font-pending-dialog"),
     fontPendingTitle: byId("font-pending-title"),
     fontPendingHint: byId("font-pending-hint"),
+    fontPendingToolbar: byId("font-pending-toolbar"),
+    fontPendingSelection: byId("font-pending-selection"),
     fontPendingList: byId("font-pending-list"),
     btnFontPendingSelectAll: byId("btn-font-pending-select-all"),
     btnFontPendingSelectNone: byId("btn-font-pending-select-none"),
@@ -2062,6 +2074,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     btnFontPendingDownload: byId("btn-font-pending-download"),
     fontDownloadProgress: byId("font-download-progress"),
     fontDownloadStatus: byId("font-download-status"),
+    fontDownloadCount: byId("font-download-count"),
     templateSyncStatus: byId("template-sync-status"),
     templateBrowseCard: byId("template-browse-card"),
     templatePendingCard: byId("template-pending-card"),
@@ -2219,6 +2232,150 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   }
 
   const watchCtx = dom.canvas.getContext("2d");
+  const warnings = document.createElement("div");
+  warnings.className = "tf-errors";
+  warnings.setAttribute("aria-live","polite");
+  dom.itemEditor.before(warnings);
+
+  function redrawSettings(index=state.selectedIndex, edited=true) {
+    state.selectedIndex=index;
+    syncItemIdList();
+    refreshItemListUi();
+    rebuildItemEditor();
+    renderWatchface();
+    if(edited) onLocalConfigEdited();
+  }
+  function checkDisplay(items = visibleItems()) {
+    const issues = tf.problems({ ...state.config, ItemList: items }, state.width, state.height, dispComment);
+    showIssues(warnings, items, issues, (index, edited) =>
+      redrawSettings(state.config.ItemList.indexOf(items[index]), edited));
+    return issues[0];
+  }
+  let deviceFonts;
+  function editorFonts() {
+    if (deviceFonts && deviceFonts.id === resolveSelectedLanDeviceId()) return deviceFonts.fonts;
+    return fontCatalog(fontStore.getAllMetas());
+  }
+  function usesDisplayFont(item) {
+    const d = Number(item.disp);
+    return !tf.component(d) && !tf.album(d) && !IMAGE_DISP_IDS.has(d) &&
+      !POINTER_DISP_IDS.has(d) && !isLocalAssetDisp(d);
+  }
+  async function readDeviceFonts() {
+    const id = resolveSelectedLanDeviceId();
+    if (!id) throw Error(t("lan.err.noDeviceId"));
+    const data = await divoomJson("Device/GetLocalFontList", {}, AbortSignal.timeout(8000));
+    if (id !== resolveSelectedLanDeviceId()) throw Error("设备已切换，请重新提交。");
+    const fonts = fontCatalog(data.FontList);
+    if (!fonts.size) throw Error("设备字体列表为空，请刷新设备后重试。");
+    deviceFonts = {id, fonts};
+    return fonts;
+  }
+  function refreshFontChoices() {
+    // Update only the font menu, preserving unsaved text and active catalog downloads.
+    readDeviceFonts().then(() => {
+      const field = document.querySelector('select[data-key="font"]');
+      const item = state.config.ItemList[state.selectedIndex];
+      if (!field || !item) return;
+      const next = buildFontSelectForEditor(resolveItemFontId(item));
+      field.replaceChildren(...next.options);
+      field.disabled = next.disabled;
+      field.value = String(resolveItemFontId(item));
+    }).catch(e => fontStore.log(errorToText(e)));
+  }
+  async function checkBeforeSend() {
+    const items = visibleItems();
+    const first = checkDisplay(items);
+    if (first) {
+      redrawSettings(state.config.ItemList.indexOf(items[first.index]), false);
+      warnings.scrollIntoView({block:"nearest"});
+      throw Error(first.message);
+    }
+    if (items.some(usesDisplayFont)) {
+      const fonts = await readDeviceFonts();
+      const index = invalidFontLayer(items, fonts, usesDisplayFont);
+      if (index >= 0) {
+        redrawSettings(state.config.ItemList.indexOf(items[index]), false);
+        throw Error(`${tf.layerLabel(index, dispComment(items[index].disp))} 的字体 #${items[index].font} 不在设备字体列表中，请重新选择字体。建议使用 #${defaultTextFont(fonts)}。`);
+      }
+    }
+    if (!tf.settings(state.config).length) return;
+    const caps=await divoomJson("Device/GetLanCapabilities",{},AbortSignal.timeout(6000));
+    if(!caps.SupportsClockAppConfig) throw Error("当前设备不支持这些显示设置，请升级固件。");
+    if(state.config.ItemList.filter(i=>tf.component(i.disp)).length>Number(caps.MaxClockComponents || 19))
+      throw Error("组件数量超过设备容量。");
+  }
+  let drag;
+  dom.canvas.style.touchAction="none";
+  function canvasHit(e) {
+    if(sidebarBrowseMode!=="local") return null;
+    const canvas=dom.canvas,box=canvas.getBoundingClientRect();
+    const sx=state.width/canvas.clientWidth,sy=state.height/canvas.clientHeight;
+    const point={x:(e.clientX-box.left-canvas.clientLeft)*sx,y:(e.clientY-box.top-canvas.clientTop)*sy};
+    const list=state.config.ItemList;
+    const selected=list[state.selectedIndex];
+    if(selected && isVisibleDisp(selected.disp) && !tf.component(selected.disp)){
+      const edge=hitGrip(outlineBoxForCanvasItem(selected,selected.disp),point,sx);
+      if(edge) return {idx:state.selectedIndex,edge,sx,sy};
+    }
+    // 列表中手动选中的元素优先，否则优先选小元素，面积相同时选最后绘制的元素。
+    let hit = null;
+    let minArea = Infinity;
+    for (const { item, idx } of paintOrder(list)) {
+      if (!isVisibleDisp(item.disp)) continue;
+      const { x, y, w, h } = outlineBoxForCanvasItem(item, item.disp);
+      if (point.x < x || point.x > x + w || point.y < y || point.y > y + h) continue;
+      if (item === state.listSelectedItem) return { idx, edge: "", sx, sy };
+      if (w * h <= minArea) {
+        minArea = w * h;
+        hit = { idx, edge: "", sx, sy };
+      }
+    }
+    return hit;
+  }
+  dom.canvas.addEventListener("pointerdown",e=>{
+    if(drag || e.button!==0) return;
+    const hit=canvasHit(e);
+    if(!hit) return;
+    e.preventDefault();
+    const item=state.config.ItemList[hit.idx];
+    const original={x:item.x,y:item.y,w:item.w,h:item.h,angle:item.angle};
+    const minSize=outlineBoxForCanvasItem({...item,w:0},item.disp).w;
+    drag={...hit,item,original,minSize,id:e.pointerId,x:e.clientX,y:e.clientY};
+    dom.canvas.setPointerCapture(e.pointerId);
+    if(hit.idx!==state.selectedIndex) redrawSettings(hit.idx,false);
+  });
+  function updateDrag(e){
+    const d=drag;
+    if(!d || d.id!==e.pointerId || state.config.ItemList[d.idx]!==d.item) return;
+    const dx=e.clientX-d.x,dy=e.clientY-d.y;
+    if(!d.changed && Math.hypot(dx,dy)<2) return;
+    const next=transformBox(d.original,d.edge,dx*d.sx,dy*d.sy,state.width,state.height,d.minSize);
+    d.changed=true;
+    Object.assign(d.item,next);
+    for(const key of Object.keys(next)){
+      const input=dom.itemEditor.querySelector('input[data-key="'+key+'"]');
+      if(input) input.value=next[key];
+    }
+    renderWatchface();
+  }
+  dom.canvas.addEventListener("pointermove",e=>{
+    if(drag) return updateDrag(e);
+    const hit=canvasHit(e);
+    dom.canvas.style.cursor=hit ? (hit.edge ? hit.edge+"-resize" : "move") : "";
+  });
+  function finishDrag(e) {
+    const d=drag;
+    if(!d || d.id!==e.pointerId) return;
+    if(e.type==="pointerup") updateDrag(e);
+    drag=null;
+    dom.canvas.style.cursor="";
+    if(!d.changed || state.config.ItemList[d.idx]!==d.item) return;
+    const cancel=e.type==="pointercancel";
+    if(cancel) Object.assign(d.item,d.original);
+    redrawSettings(d.idx,!cancel);
+  }
+  for(const type of ["pointerup","pointercancel","lostpointercapture"]) dom.canvas.addEventListener(type,finishDrag);
   const fontPreviewCtx = dom.fontPreviewCanvas?.getContext("2d") || null;
   let currentLanguageEnum = DEFAULT_LANGUAGE_ENUM;
 
@@ -2233,6 +2390,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       ItemIdList: []
     },
     selectedIndex: -1,
+    listSelectedItem: null,
     previewTextOverrides: new Map(),
     backgroundImage: null,
     backgroundName: "",
@@ -2275,6 +2433,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   /** 「我的设计」当前条目 id（空 = 未绑定已命名保存） */
   let activeLocalWatchfaceId = "";
   let activeDeviceClockIds = {};
+  let designSyncGeneration = 0;
+  let designSyncHint = "";
   let syncedExternalRequests = {};
   let unboundLegacyClockId = 0;
   let lanSubmitBusy = false;
@@ -2840,8 +3000,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   }
 
   function createDefaultItem(index) {
-    const first = fontStore.getAllMetas()[0];
-    const fontId = first ? first.id : 0;
+    const fontId = defaultTextFont(editorFonts());
     return {
       ...DEFAULT_ITEM,
       font: fontId,
@@ -3218,7 +3377,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     const hasLanDevice = isLanDeviceSelectedInUi() && !lanSubmitBusy;
     const revising = Boolean(currentLanReviewRevision());
     if (dom.btnLanReviewHistory) {
-      dom.btnLanReviewHistory.disabled = !hasLanDevice || sidebarBrowseMode === "template";
+      dom.btnLanReviewHistory.disabled = !hasLanDevice || sidebarBrowseMode === "template" ||
+        !isReviewClockId(deviceClockId(activeDeviceClockIds, resolveSelectedLanDeviceId()));
     }
     setNodeText(applyBtn, t(revising ? "lan.review.submit" : "ui.btn.lanApplyWatchfaceConfig"));
     if (sidebarBrowseMode === "template") {
@@ -3295,6 +3455,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   }
 
   function onLocalConfigEdited() {
+    tf.syncSettings(state.config);
+    checkDisplay();
     refreshLanActionButtons();
     scheduleWorkspaceAutosave();
     scheduleDeferredNamingPrompt();
@@ -3485,7 +3647,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     const nm = String(
       getClockDisplayName(state.config) || existing?.name || t("ui.default.untitled")
     ).trim();
+    const config = state.config;
     const bgUrl = await imageToDataUrlForPersist(state.backgroundImage);
+    if (config !== state.config) return false;
     syncItemIdList();
     const previewOverrides = Object.fromEntries(state.previewTextOverrides);
     const rec = {
@@ -3494,6 +3658,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       updatedAt: Date.now(),
       config: JSON.parse(JSON.stringify(state.config)),
       deviceClockIds: { ...activeDeviceClockIds },
+      ...(existing?.downloadedDeviceId && !Object.keys(activeDeviceClockIds).length &&
+        { downloadedDeviceId: existing.downloadedDeviceId }),
       syncedExternalRequests: { ...syncedExternalRequests },
       unboundLegacyClockId,
       cloudAssets: existing?.cloudAssets || false,
@@ -3512,6 +3678,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       upsert(rec);
       workspaceBaselineSig = getLanDirtySnapshot();
       refreshLocalWatchfaceListUi();
+      return true;
     } catch (e) {
       alert(t("localWatch.errQuota", { message: errorToText(e) }));
     }
@@ -3577,20 +3744,59 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     await previewTemplateWatchface(idToPreview);
   }
 
-  async function activateSidebarLocalEdit() {
-    if (sidebarBrowseMode === "local") return;
+  function visibleLocalRecord(id) {
+    const row = getWatchface(id);
+    return visibleOnDevice(row, resolveSelectedLanDeviceId()) ? row : null;
+  }
+
+  function preferredLocalRecord(id) {
+    return visibleLocalRecord(id) || listWatchfaces().find(row => visibleOnDevice(row, resolveSelectedLanDeviceId()));
+  }
+
+  async function reconcileLocalDevice() {
+    if (sidebarBrowseMode !== "local") return;
+    const device = resolveSelectedLanDeviceId();
+    if (dom.lanReviewDialog?.open && lanReviewView?.deviceId !== device) dom.lanReviewDialog.close();
+    if (activeLocalWatchfaceId && !visibleLocalRecord(activeLocalWatchfaceId)) {
+      window.clearTimeout(autosaveTimer);
+      const oldId = activeLocalWatchfaceId;
+      const previous = Object.keys(activeDeviceClockIds)[0];
+      if (isWorkspaceDirtyVsBaseline()) {
+        const controls = [dom.mainLayout, dom.selectLanDevice, dom.btnRefreshLanDevices].filter(Boolean);
+        const inert = controls.map(control => control.inert);
+        controls.forEach(control => { control.inert = true; });
+        try {
+          const saved = await flushPersistActiveWorkspace();
+          if (!saved && previous && lanDeviceRowsById.has(previous)) {
+            dom.selectLanDevice.value = previous;
+            persistLanDeviceRow(lanDeviceRowsById.get(previous));
+            return;
+          }
+        } finally {
+          controls.forEach((control, index) => { control.inert = inert[index]; });
+        }
+      }
+      if (device !== resolveSelectedLanDeviceId() || oldId !== activeLocalWatchfaceId) return;
+      await activateSidebarLocalEdit(true);
+    } else if (!activeLocalWatchfaceId && device && !isWorkspaceDirtyVsBaseline() && visibleLocalRecord(getLastActiveId())) {
+      await activateSidebarLocalEdit(true);
+    }
+    refreshLocalWatchfaceListUi();
+  }
+
+  async function activateSidebarLocalEdit(deviceSwitch = false) {
+    if (sidebarBrowseMode === "local" && deviceSwitch !== true) return;
 
     sidebarBrowseMode = "local";
     refreshSidebarBrowseChrome();
 
+    ++templateState.loadToken;
     templateState.activeClockId = null;
     refreshTemplateListUi();
 
-    const idRaw = activeLocalWatchfaceId || getLastActiveId();
-    const rec = idRaw ? getWatchface(idRaw) : null;
-
-    if (rec && idRaw) {
-      activeLocalWatchfaceId = String(idRaw);
+    const rec = preferredLocalRecord(activeLocalWatchfaceId || getLastActiveId());
+    if (rec) {
+      activeLocalWatchfaceId = rec.id;
       await restoreWorkspaceFromRecord(rec);
       namingPromptDismissed = true;
     } else {
@@ -3692,18 +3898,25 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     }
   }
 
-  function refreshLocalWatchfaceListUi() {
+  function refreshLocalWatchfaceListUi({ selectionOnly = false } = {}) {
     const ul = dom.localWatchfaceList;
     if (!ul) return;
-    const rows = listWatchfaces();
+    const device = resolveSelectedLanDeviceId();
+    const rows = listWatchfaces().filter(row => visibleOnDevice(row, device));
     if (dom.localWatchHint) {
       dom.localWatchHint.textContent =
-        rows.length === 0 ? t("localWatch.listEmpty") : t("localWatch.listHint");
+        designSyncHint ? t(designSyncHint) : t(rows.length ? "localWatch.listHint" : "localWatch.listEmpty");
       dom.localWatchHint.title = dom.localWatchHint.textContent;
+    }
+    if (selectionOnly && rows.length === ul.children.length &&
+        rows.every((row, i) => ul.children[i].dataset.watchfaceId === row.id)) {
+      rows.forEach((row, i) => ul.children[i].classList.toggle("active", row.id === activeLocalWatchfaceId));
+      return;
     }
     ul.innerHTML = "";
     for (const row of rows) {
       const li = document.createElement("li");
+      li.dataset.watchfaceId = row.id;
       if (row.id === activeLocalWatchfaceId) li.classList.add("active");
       const main = document.createElement("button");
       main.type = "button";
@@ -3712,7 +3925,10 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       thumb.className = "local-watch-thumb";
       const packId = toNum(row.config?.TemplateAssetClockId || row.templateActiveClockId || row.config?.ClockId, 0);
       const sources = [row.thumbnailDataUrl, row.appPreviewDataUrl, row.backgroundDataUrl];
-      if (packId > 0) {
+      if (isServerWatchfaceAsset(row.previewFileId)) {
+        sources.push(resolveCdnFetchUrl(row.previewFileId, { origin: location.origin, useProxy: shouldUseLanProxyTunnel() }));
+      }
+      if (packId > 0 && !row.downloadedDeviceId) {
         sources.push(...templateThumbnailSourcesForId(packId));
       }
       const available = sources.filter(Boolean);
@@ -3738,7 +3954,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       main.title = title.textContent;
       const badge = document.createElement("span");
       badge.className = "local-watch-status";
-      badge.textContent = t(toNum(row.config?.ClockId, 0) > 0 ? "localWatch.status.onDevice" : "localWatch.status.local");
+      const boundId = deviceClockId(row.deviceClockIds, device);
+      badge.textContent = boundId ? t("localWatch.status.onDevice") + " #" + boundId
+        : t(Object.keys(row.deviceClockIds || {}).length ? "localWatch.status.onDevice" : "localWatch.status.local");
       meta.append(title, badge);
       if (Number(row.updatedAt) > 0) {
         const date = document.createElement("span");
@@ -3777,7 +3995,19 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         void deleteLocalWatchface(row.id);
       });
       actions.appendChild(del);
-      li.append(main, actions);
+      li.appendChild(main);
+      if (isReviewClockId(boundId)) {
+        const review = document.createElement("button");
+        review.type = "button";
+        review.className = "btn-ghost btn-compact local-watch-review";
+        review.textContent = t("ui.btn.lanReviewHistory");
+        review.addEventListener("click", async () => {
+          if (activeLocalWatchfaceId !== row.id) await loadLocalWatchfaceById(row.id);
+          if (activeLocalWatchfaceId === row.id && visibleLocalRecord(row.id)) dom.btnLanReviewHistory?.click();
+        });
+        li.appendChild(review);
+      }
+      li.appendChild(actions);
       ul.appendChild(li);
     }
   }
@@ -3814,6 +4044,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         await new Promise((resolve, reject) => {
           const img = new Image();
           img.onload = () => {
+            if (state.config !== config) return resolve();
             clearBackgroundObjectUrl();
             state.backgroundImage = img;
             state.backgroundName = rec.backgroundName || "";
@@ -3824,6 +4055,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
           img.src = rec.backgroundDataUrl;
         });
       } catch {
+        if (state.config !== config) return [];
         clearBackgroundObjectUrl();
         state.backgroundImage = null;
         state.backgroundName = "";
@@ -3835,11 +4067,13 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       state.backgroundName = "";
       state.backgroundSourceLabel = "";
     }
+    if (state.config !== config) return [];
     refreshBackgroundSourceLabel();
 
     if (packId > 0) {
       const token = ++templateState.loadToken;
       await applyTemplateImageAssetsByClockId(packId, token);
+      if (state.config !== config) return [];
       if (!rec.backgroundDataUrl && !state.backgroundImage) {
         const bgResult = await loadTemplateBackgroundByClockId(packId);
         if (token === templateState.loadToken && bgResult?.asset) {
@@ -3854,7 +4088,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       }
     }
 
+    if (state.config !== config) return [];
     if (rec.cloudAssets) await restoreCloudReviewAssets();
+    if (state.config !== config) return [];
     const missingAssets = rec.importedAssets ? await restoreImportedWatchfaceAssets(config) : [];
     if (state.config !== config) return [];
     rebuildItemEditor();
@@ -3869,21 +4105,49 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     if (!id) return;
     const ok = await ensureWorkspaceHandledBeforeSwitch("pick_other");
     if (!ok) return;
-    const rec = getWatchface(id);
+    const rec = visibleLocalRecord(id);
     if (!rec) return;
     activeLocalWatchfaceId = id;
     setLastActiveId(id);
     await restoreWorkspaceFromRecord(rec);
     namingPromptDismissed = true;
-    refreshLocalWatchfaceListUi();
+    refreshLocalWatchfaceListUi({ selectionOnly: true });
   }
 
   async function deleteLocalWatchface(id) {
-    if (!id) return;
-    if (!confirm(t("localWatch.confirmDelete"))) return;
+    if (!id || lanSubmitBusy) return;
+    const row = visibleLocalRecord(id);
+    if (!row) return;
+    const name = row.name || id;
+    // A template's config.ClockId is not a device binding. Never send the delete-all sentinel.
+    const deviceId = Number(resolveSelectedLanDeviceId());
+    const clockId = deviceClockId(row.deviceClockIds, deviceId);
+    if (Object.keys(row.deviceClockIds || {}).length) {
+      if (!Number.isSafeInteger(deviceId) || deviceId <= 0 || !clockId) {
+        showLanCenteredMessage(t("localWatch.selectDeleteDevice", { name }));
+        return;
+      }
+      if (!confirm(t("localWatch.confirmDeleteDevice", { name, deviceId, clockId }))) return;
+      const release = acquireLanSubmission();
+      try {
+        const result = await divoomStoreJson("Channel/DelDeviceClockInfo", { DeviceId: deviceId, ClockId: clockId });
+        if (result.ReturnCode !== 0 && result.ReturnCode !== "0") throw new Error(t("lan.review.invalidResponse"));
+        // A sync started before deletion may still have the old list.
+        if (deviceId === Number(resolveSelectedLanDeviceId()) && designSyncHint === "localWatch.syncing") {
+          ++designSyncGeneration;
+          designSyncHint = "";
+        }
+      } catch (error) {
+        showLanCenteredMessage(t("localWatch.deleteFailed", { name, message: errorToText(error) }));
+        return;
+      } finally {
+        release();
+      }
+    } else if (!confirm(t("localWatch.confirmDelete", { name }))) return;
     removeWatchface(id);
     if (getLastActiveId() === id) setLastActiveId("");
     if (activeLocalWatchfaceId === id) {
+      window.clearTimeout(autosaveTimer);
       activeLocalWatchfaceId = "";
       templateState.activeClockId = null;
       refreshTemplateListUi();
@@ -3910,7 +4174,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
   async function duplicateLocalWatchfaceFromRow(sourceId) {
     if (!sourceId) return;
-    const src = getWatchface(sourceId);
+    const src = visibleLocalRecord(sourceId);
     if (!src) return;
     if (toNum(src.config?.ClockId, 0) <= 0) return;
 
@@ -4121,6 +4385,33 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   }
 
   let lanDeviceRowsById = new Map();
+  let hideLyrics = false;
+  let refreshDispPicker;
+
+  function isVisibleDisp(disp) {
+    return !hideLyrics || Number(disp) !== 220; // MUSIC_WORD
+  }
+
+  // 保留原设计和图层索引，仅筛选当前设备可编辑、预览和下发的元素。
+  function visibleItems() {
+    const items = state.config.ItemList;
+    return hideLyrics ? items.filter(item => isVisibleDisp(item.disp)) : items;
+  }
+
+  function refreshDeviceDisplay() {
+    const row = lanDeviceRowsById.get(dom.selectLanDevice.value);
+    const next = HARDWARE_WITHOUT_LYRICS.has(Number(row?.Hardware));
+    if (hideLyrics === next) return;
+    hideLyrics = next;
+    const previous = state.selectedIndex;
+    refreshItemListUi();
+    if (previous !== state.selectedIndex) rebuildItemEditor();
+    else {
+      refreshDispPicker?.();
+      if (sidebarBrowseMode === "local") checkDisplay();
+    }
+    renderWatchface();
+  }
 
   function getLanTargetBase() {
     try {
@@ -4869,10 +5160,27 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     );
   }
 
+  function refreshPendingFontActions(total) {
+    const count = total ? getSelectedPendingFontItems().length : 0;
+    const busy = pendingFontState.downloading;
+    dom.fontPendingToolbar.hidden = !total;
+    dom.fontPendingSelection.textContent = t("font.pending.selection", { count, total });
+    dom.btnFontPendingSelectAll.disabled = busy || count === total;
+    dom.btnFontPendingSelectNone.disabled = busy || !count;
+    dom.btnFontPendingCancel.disabled = busy;
+    dom.btnFontPendingDownload.disabled = busy || !count;
+    dom.btnFontPendingDownload.setAttribute("aria-busy", String(busy));
+    dom.btnFontPendingDownload.textContent = t(busy ? "font.pending.downloading" : "font.pending.downloadSelected");
+  }
+
   function refreshPendingFontDialogUi() {
     if (!dom.fontPendingList || !dom.fontPendingHint) return;
     const list = dom.fontPendingList;
     list.innerHTML = "";
+    const visible = pendingFontState.scanning || pendingFontState.error
+      ? []
+      : pendingFontState.items.filter((it) => it.status !== "installed");
+    refreshPendingFontActions(visible.length);
 
     if (pendingFontState.scanning) {
       dom.fontPendingHint.textContent = t("font.pending.scanning", {
@@ -4887,7 +5195,6 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       return;
     }
 
-    const visible = (pendingFontState.items || []).filter((it) => it.status !== "installed");
     if (!visible.length) {
       dom.fontPendingHint.textContent = t("font.pending.empty");
       return;
@@ -4908,32 +5215,29 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       cb.addEventListener("change", () => {
         item.selected = cb.checked;
         savePendingFontCacheNow();
+        refreshPendingFontActions(visible.length);
       });
 
-      const idEl = document.createElement("span");
-      idEl.className = "font-pending-id";
-      idEl.textContent = `#${item.id}`;
+      const details = document.createElement("span");
+      const nameEl = document.createElement("span");
+      nameEl.className = "font-pending-name";
+      nameEl.textContent = item.name || `Font ${item.id}`;
+      nameEl.title = nameEl.textContent;
 
       const metaEl = document.createElement("span");
       metaEl.className = "font-pending-meta";
       const typeTag = toNum(item.type, 1) === 0 ? "[IMG]" : "[TTF]";
-      metaEl.textContent = `${typeTag} ${item.name || `Font ${item.id}`}`;
+      metaEl.textContent = `${typeTag} #${item.id}`;
+      details.append(nameEl, metaEl);
 
       const badge = document.createElement("span");
       badge.className = `font-pending-badge is-${item.reason || "missing"}`;
       badge.textContent = pendingFontReasonLabel(item.reason);
 
-      label.append(cb, idEl, metaEl, badge);
+      label.append(cb, details, badge);
       li.append(label);
       list.appendChild(li);
     }
-
-    if (dom.btnFontPendingDownload) {
-      dom.btnFontPendingDownload.disabled =
-        pendingFontState.downloading || getSelectedPendingFontItems().length === 0;
-    }
-    if (dom.btnFontPendingSelectAll) dom.btnFontPendingSelectAll.disabled = pendingFontState.downloading;
-    if (dom.btnFontPendingSelectNone) dom.btnFontPendingSelectNone.disabled = pendingFontState.downloading;
   }
 
   function openFontPendingDialog() {
@@ -4941,6 +5245,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     if (!dlg) return;
     refreshPendingFontDialogUi();
     if (dlg.open) return;
+    dom.fontDownloadStatus.textContent = "";
     if (typeof dlg.showModal === "function") {
       try {
         dlg.showModal();
@@ -5045,6 +5350,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       dom.fontDownloadProgress.value = 0;
     }
     if (dom.fontDownloadStatus) dom.fontDownloadStatus.textContent = t("font.pending.downloading");
+    dom.fontDownloadCount.textContent = `0 / ${selected.length}`;
 
     try {
       const result = await downloadSelectedFontsToLocal({
@@ -5056,9 +5362,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
           const index = Number(patch?.index) || 0;
           const pct = total > 0 ? Math.floor((100 * index) / total) : 0;
           if (dom.fontDownloadProgress) dom.fontDownloadProgress.value = pct;
-          if (dom.fontDownloadStatus) {
-            dom.fontDownloadStatus.textContent = String(patch?.message || t("font.pending.downloading"));
-          }
+          dom.fontDownloadCount.textContent = `${index} / ${total}`;
+          dom.fontDownloadStatus.textContent = t("font.pending.current", { name: patch.name });
         }
       });
 
@@ -5085,10 +5390,12 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       }
     } catch (e) {
       const msg = t("font.pending.downloadFailed", { message: errorToText(e) });
+      dom.fontDownloadStatus.textContent = msg;
       alert(msg);
       fontStore.log(msg);
     } finally {
       pendingFontState.downloading = false;
+      dom.fontDownloadCount.textContent = "";
       if (dom.fontDownloadProgress) dom.fontDownloadProgress.hidden = true;
       refreshFontSyncButtonUi();
       refreshPendingFontDialogUi();
@@ -5220,11 +5527,11 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     const clockId = toNum(state.config.ClockId, 0);
     const clockSel = clockId > 0 ? { ClockId: clockId } : { UseCurrentDisplayClock: true };
     const { items: deviceItems } = await fetchLanEditableClockOrThrow(clockSel);
-    const mergedItemList = mergeItemListImageAddrForLanPatch(state.config.ItemList, deviceItems);
+    const mergedItemList = mergeItemListImageAddrForLanPatch(visibleItems(), deviceItems, collectLanBundlableDispAssetLeaves());
     return {
       ...clockSel,
       ItemList: mergedItemList.map((item) => ({ ...item })),
-      ItemIdList: [...state.config.ItemIdList]
+      ItemIdList: mergedItemList.map(itemIdListEntryForLan)
     };
   }
 
@@ -5318,7 +5625,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       NameEn: name,
       ClockId: 0,
       ...createExternalRequestFields(state.config),
-      ItemIdList: [...state.config.ItemIdList]
+      ...tf.appFields(state.config),
+      ItemIdList: visibleItems().map(itemIdListEntryForLan)
     };
   }
 
@@ -5363,7 +5671,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   /** 整表 PATCH 时收集编辑器持有的本地元素图，设备托管的引用由 PATCH 合并逻辑保留。 */
   function collectLanBundlableDispAssetLeaves() {
     const byLeaf = new Map();
-    for (const item of state.config.ItemList || []) {
+    for (const item of visibleItems()) {
       const addr = String(item?.image_addr || "").trim();
       if (!addr) continue;
       if (/^https?:\/\//i.test(addr)) continue;
@@ -5385,7 +5693,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
    */
   function collectLanUserPickedDispAssetLeaves() {
     const byLeaf = new Map();
-    for (const item of state.config.ItemList || []) {
+    for (const item of visibleItems()) {
       const addr = String(item?.image_addr || "").trim();
       if (!addr) continue;
       if (/^https?:\/\//i.test(addr)) continue;
@@ -5533,7 +5841,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         .map(({ index, name, reason }) => {
           const location = index === -1
             ? t("ui.sec.background")
-            : index == null ? "" : `#${index} ${dispComment(state.config.ItemList[index]?.disp)}`;
+            : index == null ? "" : `#${index} ${dispComment(visibleItems()[index]?.disp)}`;
           const file = t("lan.assets.fileIssue", { name, reason });
           return location ? `${location} · ${file}` : file;
         });
@@ -5576,7 +5884,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         return;
       }
       const [leaf, asset] = assets[i];
-      const indexes = asset.indexes ?? state.config.ItemList.flatMap((item, index) =>
+      const indexes = asset.indexes ?? visibleItems().flatMap((item, index) =>
         basename(item.image_addr) === leaf ? [index] : []);
       const issue = { name: asset.name || leaf, reason: errorToText(result.reason) };
       if (indexes.length) indexes.forEach((index) => issues.push({ ...issue, index }));
@@ -5715,7 +6023,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     if (isLanHostedAsset(backgroundAddress) && !state.backgroundImage?.naturalWidth) {
       knownIssues.push({ index: -1, name: basename(backgroundAddress), reason: t("lan.assets.localMissing") });
     }
-    const items = state.config.ItemList.map((sourceItem, index) => {
+    const items = visibleItems().map((sourceItem, index) => {
       const { bundle_image, ...item } = sourceItem;
       const address = String(item.image_addr || bundle_image || "").trim();
       if (!address) return item;
@@ -6265,10 +6573,10 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     select.replaceChildren(...rows.map((row) =>
       new Option(row.Name ? `${row.Name} (${row.ClockId})` : String(row.ClockId), String(row.ClockId))));
     select.value = String(view.clockId || "");
-    select.disabled = view.loadingClocks || !rows.length;
+    select.disabled = true;
     dom.lanReviewRefresh.disabled = view.loadingClocks || view.loadingHistory;
-    dom.lanReviewEdit.disabled = view.loadingClocks || !target;
-    setNodeText(dom.lanReviewFeedback, description);
+    dom.lanReviewEdit.disabled = view.loadingClocks || !target || target.missing || Boolean(view.statusError);
+    setNodeText(dom.lanReviewFeedback, [description, view.statusError].filter(Boolean).join(" · "));
     setNodeText(dom.lanReviewStatus, target?.missing ? t("lan.review.statusNotListed")
       : target ? t(`lan.review.status.${clockReviewStatusKey(target.Status)}`) : "—");
     dom.lanReviewRecords.replaceChildren(...view.records.map((record) => {
@@ -6299,7 +6607,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     view.error = "";
     const request = {};
     view.historyRequest = request;
-    if (!clockId || view.rows.find((row) => row.ClockId === clockId)?.missing) {
+    if (!clockId || clockId !== deviceClockId(activeDeviceClockIds, view.deviceId)) {
       view.loadingHistory = false;
       renderLanReview(view);
       return;
@@ -6319,6 +6627,65 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       if (lanReviewView === view && view.historyRequest === request) {
         view.loadingHistory = false;
         renderLanReview(view);
+      }
+    }
+  }
+
+  async function syncSelectedDeviceDesigns() {
+    const generation = ++designSyncGeneration;
+    const device = resolveSelectedLanDeviceId();
+    const current = () => generation === designSyncGeneration && device === resolveSelectedLanDeviceId();
+    designSyncHint = device ? "localWatch.syncing" : "";
+    refreshLocalWatchfaceListUi();
+    if (!device) return;
+    let incomplete = false;
+    try {
+      const read = payload => divoomJson("Device/GetLocalClockInfo", payload, AbortSignal.timeout(3000))
+        .catch(() => null);
+      const [cloud, slot, active] = await Promise.all([
+        fetchLanReviewClocks(device).catch(() => { incomplete = true; return []; }),
+        read({ ClockId: 60000 }), read({ UseCurrentDisplayClock: true })
+      ]);
+      if (!current()) return;
+      const clocks = new Map(cloud.map(row => [row.ClockId, row]));
+      const local = new Map();
+      for (const row of [slot, active]) {
+        const id = Number(row?.ClockId);
+        if ((id === 60000 || isReviewClockId(id)) && Array.isArray(row.ItemList)) {
+          local.set(id, row);
+          if (!clocks.has(id)) clocks.set(id, row);
+        }
+      }
+      const records = [];
+      for (const [id, row] of clocks) {
+        let detail = local.get(id);
+        if (!detail && (slot || active)) detail = await read({ ClockId: id });
+        if (!current()) return;
+        if (Number(detail?.ClockId) !== id || !Array.isArray(detail?.ItemList)) detail = null;
+        const items = detail?.ItemList ?? row.ItemList;
+        if (!Array.isArray(items)) { incomplete = true; continue; }
+        const name = row.Name || detail?.NameCn || detail?.NameEn || String(id);
+        const request = readExternalRequest(detail?.RequestUrlAddr !== undefined ? detail : row);
+        records.push({
+          id: newWatchfaceId(), name, width: 800, height: 1280, cloudAssets: true,
+          previewFileId: row.PreviewImageUrl || row.DeviceImageId || "",
+          deviceClockIds: { [device]: id },
+          config: {
+            ClockId: id, NameCn: name, NameEn: name, Desc: row.Desc,
+            DeviceImageUrl: row.DeviceImageUrl || row.DeviceImageId || detail?.DeviceImageUrl || "",
+            ...(request.url !== undefined && { RequestUrlAddr: request.url, RequestTime: request.seconds }),
+            AppNum: detail?.AppNum ?? row.AppNum, AppList: detail?.AppList ?? row.AppList, ItemList: items
+          }
+        });
+      }
+      cacheDeviceDesigns(device, records, activeLocalWatchfaceId);
+    } catch (error) {
+      incomplete = true;
+      console.warn("Device design sync", error);
+    } finally {
+      if (current()) {
+        designSyncHint = incomplete ? "localWatch.syncFailed" : "";
+        refreshLocalWatchfaceListUi();
       }
     }
   }
@@ -6356,32 +6723,25 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     return onLanApplyWatchfaceConfigClick();
   }
 
-  async function openLanReviewHistory(preferredClockId = toNum(state.config.ClockId, 0)) {
+  async function openLanReviewHistory() {
     const deviceId = resolveSelectedLanDeviceId();
-    if (!deviceId || lanSubmitBusy) return;
+    const clockId = deviceClockId(activeDeviceClockIds, deviceId);
+    if (!deviceId || !isReviewClockId(clockId) || lanSubmitBusy || sidebarBrowseMode !== "local") return;
+    const target = { ClockId: clockId, Name: getClockDisplayName(state.config) };
     const view = {
-      deviceId, clockId: 0, rows: [], records: [], error: "", loadingClocks: true, loadingHistory: false
+      deviceId, clockId, rows: [target], records: [], error: "", loadingClocks: true, loadingHistory: false
     };
     lanReviewView = view;
     if (!dom.lanReviewDialog.open) dom.lanReviewDialog.showModal();
-    renderLanReview(view);
+    void loadLanReviewMessages(view, clockId);
     try {
       const rows = await fetchLanReviewClocks(deviceId);
-      if (lanReviewView !== view) return;
-      const activeClock = toNum(state.config.ClockId, 0);
-      if (isReviewClockId(activeClock) && !rows.some((row) => row.ClockId === activeClock)) {
-        rows.unshift({ ClockId: activeClock, Name: getClockDisplayName(state.config), missing: true });
-      }
-      view.rows = rows;
-      view.loadingClocks = false;
-      const selection = rows.some((row) => row.ClockId === preferredClockId)
-        ? preferredClockId : rows[0]?.ClockId || 0;
-      void loadLanReviewMessages(view, selection);
+      view.rows = [rows.find(row => row.ClockId === clockId) || { ...target, missing: true }];
     } catch (error) {
-      if (lanReviewView !== view) return;
+      view.statusError = errorToText(error);
+    } finally {
       view.loadingClocks = false;
-      view.error = errorToText(error);
-      renderLanReview(view);
+      if (lanReviewView === view) renderLanReview(view);
     }
   }
 
@@ -6440,6 +6800,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
           let request = readExternalRequest(watchface);
           try {
             const deviceConfig = await divoomJson("Device/GetLocalClockInfo", { ClockId: clockId }, AbortSignal.timeout(6000));
+            if(deviceConfig.AppList?.[0]?.ItemList) Object.assign(watchface,{AppList:deviceConfig.AppList,AppNum:deviceConfig.AppNum,ItemList:deviceConfig.ItemList});
             const deviceRequest = readExternalRequest(deviceConfig);
             if (deviceRequest.url !== undefined) request = deviceRequest;
           } catch {
@@ -6453,6 +6814,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
               ClockId: clockId, NameCn: name, NameEn: name, Desc: watchface.Desc,
               DeviceImageUrl: watchface.DeviceImageUrl || watchface.DeviceImageId || "",
               ...(request.url !== undefined && { RequestUrlAddr: request.url, RequestTime: request.seconds }),
+              AppNum:watchface.AppNum, AppList:watchface.AppList,
               ItemList: watchface.ItemList
             },
             deviceClockIds: { [deviceId]: clockId }
@@ -6556,7 +6918,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
   async function onLanApplyWatchfaceConfigClick(submission = null) {
     if (lanSubmitBusy || toNum(state.config.ClockId, 0) <= 0 || !syncRequestInputs(true)) return;
-    if (!state.config.ItemList.length) {
+    const items = visibleItems();
+    if (!items.length) {
       alert(t("lan.err.emptyItemList"));
       return;
     }
@@ -6570,14 +6933,16 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       const cloudFields = submission?.fields ?? (isReviewClockId(clockId)
         ? { ClassifyId: USER_CREATIONS_CLASSIFY_ID } : null);
       const preview = submission?.preview;
-      const { data: deviceConfig, items: deviceItems } = await loadLanPatchClock(clockSel, Boolean(submission));
+      await checkBeforeSend();
+      const { data: deviceConfig, items: deviceItems } = await loadLanPatchClock(clockSel, Boolean(submission && !submission.fields.LocalOnly));
+      const appChanges = tf.appFields(state.config, deviceConfig);
       const requestFields = patchExternalRequestFields(state.config, deviceConfig);
       const requestChanged = Object.hasOwn(requestFields, "RequestUrlAddr");
       if (requestChanged) await requireExternalRequestSupport();
       const userPickedLeafMap = collectLanUserPickedDispAssetLeaves();
-      const cmp = computeLanItemPatchList(state.config.ItemList, deviceItems, userPickedLeafMap);
+      const cmp = computeLanItemPatchList(items, deviceItems, userPickedLeafMap);
       const bgDirty = isLanBackgroundDirtyAgainstBaseline();
-      if (!cmp.replaceItems && !cmp.patches.length && !bgDirty && !submission && !requestChanged) {
+      if (!Object.keys(appChanges).length && !cmp.replaceItems && !cmp.patches.length && !bgDirty && !submission && !requestChanged) {
         fontStore.log(t("lan.success.patch"));
         showLanCenteredMessage(t("lan.success.patch"));
         captureExternalRequestSync();
@@ -6586,12 +6951,12 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         return;
       }
 
-      const meta = { Command: "Device/PatchLocalClockInfo", ReturnCode: 0, ...clockSel, ...cloudFields, ...requestFields };
+      const meta = { Command: "Device/PatchLocalClockInfo", ReturnCode: 0, ...clockSel, ...cloudFields, ...requestFields, ...appChanges };
       let leafMap = new Map();
       if (cmp.replaceItems) {
         leafMap = collectLanBundlableDispAssetLeaves();
-        meta.ItemList = mergeItemListImageAddrForLanPatch(state.config.ItemList, deviceItems, leafMap);
-        meta.ItemIdList = [...state.config.ItemIdList];
+        meta.ItemList = mergeItemListImageAddrForLanPatch(items, deviceItems, leafMap);
+        meta.ItemIdList = items.map(itemIdListEntryForLan);
         meta.ItemPatchList = meta.ItemList.flatMap((item, index) => {
           const leaf = basename(item.image_addr);
           return leafMap.has(leaf) && !isLanHostedAsset(item.image_addr)
@@ -6614,7 +6979,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         logLanMultipartMetadata("PatchLocalClockInfo (json-only)", meta);
         result = await divoomJson("Device/PatchLocalClockInfo", meta);
       }
-      const feedback = submission
+      const feedback = submission?.fields.LocalOnly ? "已保存到设备，未请求云端同步。" : submission
         ? lanQueueFeedback(result, submission.fields.ShareToOthers) || t("lan.share.syncFailed")
         : (result?.CloudSyncError ? t("lan.share.syncFailed") : t("lan.success.patch"));
       if (submission && result?.CloudSyncPending === true) lanReviewRevision = null;
@@ -6633,14 +6998,16 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
   async function lanSubmitDeviceCreateWithName(name, submission) {
     if (lanSubmitBusy || toNum(state.config.ClockId, 0) > 0 || !syncRequestInputs(true)) return;
-    if (!state.config.ItemList.length) {
+    if (!visibleItems().length) {
       alert(t("lan.err.emptyItemList"));
       return;
     }
     const release = acquireLanSubmission();
     try {
       fontStore.log(t("lan.busy"));
+      await checkBeforeSend();
       const baseMeta = buildCreateClockMetadata(name);
+      if (baseMeta.AppList?.length) baseMeta.AppList[0].AppName = name;
       if (baseMeta.RequestUrlAddr) await requireExternalRequestSupport();
       const { items, leafMap, knownIssues } = prepareLanCreateAssets();
       const dialPack = await resolveLanMultipartDialSecondPart(leafMap, { preview: submission.preview, knownIssues });
@@ -6663,7 +7030,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         rebuildItemEditor();
         feedback = t("lan.success.createClockIdApplied", { id: createdId });
       }
-      const cloudFeedback = lanQueueFeedback(data, submission.fields.ShareToOthers);
+      const cloudFeedback = submission.fields.LocalOnly ? "仅保存在设备上。" : lanQueueFeedback(data, submission.fields.ShareToOthers);
       if (cloudFeedback) feedback += `\n${cloudFeedback}`;
       captureLanBaseline();
       if (activeLocalWatchfaceId) await flushPersistActiveWorkspace();
@@ -6746,10 +7113,12 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       if (savedId && lanDeviceRowsById.has(savedId)) {
         sel.value = savedId;
         persistLanDeviceRow(lanDeviceRowsById.get(savedId));
+        refreshFontChoices();
       } else {
         sel.value = "";
         clearPersistedLanDeviceSelection();
       }
+      refreshDeviceDisplay();
       if (!filtered.length && !silent) {
         fontStore.log(t("lan.device.noneInList"));
       }
@@ -6759,7 +7128,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       if (!silent) fontStore.log(t("lan.device.listFailed", { message: msg }));
     } finally {
       if (btn) btn.disabled = false;
+      await reconcileLocalDevice();
       syncLanClockBinding();
+      void syncSelectedDeviceDesigns();
       refreshLanActionButtons();
       refreshTemplateSyncUi();
     }
@@ -6777,17 +7148,22 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       });
     }
     if (dom.selectLanDevice) {
-      dom.selectLanDevice.addEventListener("change", () => {
+      dom.selectLanDevice.addEventListener("change", async () => {
+        await reconcileLocalDevice();
+        refreshDeviceDisplay();
         const id = dom.selectLanDevice.value;
         if (!id) {
           clearPersistedLanDeviceSelection();
           syncLanClockBinding();
+          void syncSelectedDeviceDesigns();
           refreshLanActionButtons();
           return;
         }
         const row = lanDeviceRowsById.get(id);
         if (row) persistLanDeviceRow(row);
+        if (row) refreshFontChoices();
         syncLanClockBinding();
+        void syncSelectedDeviceDesigns();
         refreshLanActionButtons();
         refreshTemplateSyncUi();
       });
@@ -6795,6 +7171,48 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   }
 
   function wireLanUi() {
+    const deviceActions = document.createElement("select");
+    deviceActions.setAttribute("aria-label","本机调试");
+    deviceActions.add(new Option("本机调试",""));
+    deviceActions.add(new Option("仅保存到设备","write"));
+    deviceActions.add(new Option("从设备读取副本","read"));
+    dom.btnLanReviewHistory?.after(deviceActions);
+    deviceActions.onchange = async () => {
+      const mode=deviceActions.value;
+      deviceActions.value="";
+      const deviceId=resolveSelectedLanDeviceId();
+      if(!mode || lanSubmitBusy) return;
+      if(!deviceId || sidebarBrowseMode!=="local") return alert("请先选择设备并打开我的设计。");
+      deviceActions.disabled=true;
+      try {
+        if(mode==="write"){
+          const caps=await divoomJson("Device/GetLanCapabilities");
+          if(!caps.SupportsLocalOnlyClock) throw Error("此固件不支持仅本地保存。");
+          const submission={fields:{LocalOnly:true}};
+          if(deviceId!==resolveSelectedLanDeviceId()) return;
+          if(state.config.ClockId>0) await onLanApplyWatchfaceConfigClick(submission);
+          else await lanSubmitDeviceCreateWithName(resolveLanDeviceCreateClockName(),submission);
+          return;
+        }
+        const value=prompt("输入设备上的表盘 ID",String(state.config.ClockId||""));
+        if(value===null)return;
+        if(!/^[1-9]\d*$/.test(value.trim())) throw Error("表盘 ID 必须是正整数");
+        if(!await ensureWorkspaceHandledBeforeSwitch("pick_other"))return;
+        const clockId=Number(value);
+        const {data,items}=await fetchLanEditableClockOrThrow({ClockId:clockId});
+        if(deviceId!==resolveSelectedLanDeviceId())return;
+        const name=data.NameCn||data.NameEn||("设备表盘 "+clockId);
+        const record={id:newWatchfaceId(),name,width:800,height:1280,deviceClockIds:{[deviceId]:clockId},
+          config:{ClockId:clockId,NameCn:name,NameEn:data.NameEn||name,ItemList:items,
+            AppNum:data.AppNum,AppList:data.AppList,RequestUrlAddr:data.RequestUrlAddr,RequestTime:data.RequestTime}};
+        upsert(record);
+        activeLocalWatchfaceId=record.id;
+        setLastActiveId(record.id);
+        await restoreWorkspaceFromRecord(record);
+        refreshLocalWatchfaceListUi();
+      } catch(e){showLanCenteredMessage(errorToText(e));}
+      finally {deviceActions.disabled=false;}
+    };
     if (dom.btnLanCreateOnDevice) {
       dom.btnLanCreateOnDevice.addEventListener("click", () => {
         if (dom.btnLanCreateOnDevice.disabled) return;
@@ -6817,7 +7235,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     dom.lanReviewClock?.addEventListener("change", () => {
       if (lanReviewView) void loadLanReviewMessages(lanReviewView, Number(dom.lanReviewClock.value));
     });
-    dom.lanReviewRefresh?.addEventListener("click", () => void openLanReviewHistory(lanReviewView?.clockId));
+    dom.lanReviewRefresh?.addEventListener("click", () => void openLanReviewHistory());
     dom.lanReviewEdit?.addEventListener("click", () => void editLanReviewWatchface());
     dom.lanReviewClose?.addEventListener("click", () => dom.lanReviewDialog.close());
     dom.lanReviewDialog?.addEventListener("close", () => { if (!dom.lanReviewDialog.open) lanReviewView = null; });
@@ -7244,11 +7662,19 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
   function refreshItemListUi() {
     dom.itemList.innerHTML = "";
-    const list = state.config.ItemList || [];
+    const list = visibleItems();
+    let selected = list.indexOf(state.config.ItemList[state.selectedIndex]);
+    if (selected < 0 && list.length) {
+      selected = 0;
+      state.selectedIndex = state.config.ItemList.indexOf(list[0]);
+    } else if (!list.length) {
+      state.selectedIndex = -1;
+    }
+    if (list[selected] !== state.listSelectedItem) state.listSelectedItem = null;
     dom.txtItemCount.textContent = String(list.length);
     list.forEach((item, idx) => {
       const li = document.createElement("li");
-      if (idx === state.selectedIndex) li.classList.add("active");
+      if (idx === selected) li.classList.add("active");
       const i = document.createElement("span");
       i.className = "idx";
       i.textContent = `#${idx}`;
@@ -7257,24 +7683,25 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       label.textContent = dispComment(toNum(item.disp, 0));
       li.append(i, label);
       li.addEventListener("click", () => {
-        state.selectedIndex = idx;
+        state.selectedIndex = state.config.ItemList.indexOf(item);
+        state.listSelectedItem = item;
         refreshItemListUi();
         rebuildItemEditor();
         renderWatchface();
       });
       dom.itemList.appendChild(li);
     });
-    dom.btnDupItem.disabled = state.selectedIndex < 0;
-    dom.btnDelItem.disabled = state.selectedIndex < 0;
-    dom.btnItemUp.disabled = state.selectedIndex <= 0;
-    dom.btnItemDown.disabled = state.selectedIndex < 0 || state.selectedIndex >= list.length - 1;
+    dom.btnDupItem.disabled = selected < 0 || tf.component(list[selected]?.disp);
+    dom.btnDelItem.disabled = selected < 0;
+    dom.btnItemUp.disabled = selected <= 0;
+    dom.btnItemDown.disabled = selected < 0 || selected >= list.length - 1;
   }
 
   function buildFontSelectForEditor(currentFontId) {
     const select = document.createElement("select");
     select.dataset.key = "font";
     const currentId = toNum(currentFontId, 0);
-    const metas = fontStore.getAllMetas();
+    const metas = [...editorFonts().values()];
     if (!metas.length) {
       const opt = document.createElement("option");
       opt.value = String(currentId);
@@ -7294,7 +7721,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     if (!hasCurrent) {
       const opt = document.createElement("option");
       opt.value = String(currentId);
-      opt.textContent = t("font.select.unknownCurrent", { id: currentId });
+      opt.disabled = true;
+      opt.textContent = t("font.select.unknownCurrent", { id: currentId }) + " · 请重新选择";
       select.appendChild(opt);
     }
     select.value = String(currentId);
@@ -7304,13 +7732,22 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   function buildDispSelectForEditor(currentDisp) {
     const currentId = toNum(currentDisp, 0);
     const groups = new Map();
+    const dynamic = Array.from({length:465},(_,i)=>i+1).filter(d=>tf.definition(d)&&!tf.component(d));
+    groups.set("tf.components",[tf.component(currentId) ? currentId : 261]);
+    for (const id of dynamic) {
+      const def = tf.definition(id);
+      const key = tf.album(id) ? "disp.cat.album" : def.type === 0 ? "disp.cat.text" : "disp.cat.timeDate";
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(id);
+    }
     for (const [id, name] of Object.entries(DISP_NAME_MAP)) {
       const dispId = Number(id);
+      if (tf.definition(dispId)) continue;
       const category = dispCategoryKey(dispId, name);
       if (!groups.has(category)) groups.set(category, []);
       groups.get(category).push(dispId);
     }
-    if (!Object.hasOwn(DISP_NAME_MAP, currentId)) groups.set("disp.cat.currentValue", [currentId]);
+    if (!tf.component(currentId) && !dynamic.includes(currentId) && !Object.hasOwn(DISP_NAME_MAP, currentId)) groups.set("disp.cat.currentValue", [currentId]);
     const categories = [...DISP_CATEGORY_ORDER.filter(key => groups.has(key)),
       ...[...groups.keys()].filter(key => !DISP_CATEGORY_ORDER.includes(key))];
     const active = categories.find(key => groups.get(key).includes(currentId)) || categories[0];
@@ -7322,7 +7759,6 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     for (const key of categories) {
       const option = document.createElement("option");
       option.value = key;
-      option.textContent = t(key) + " (" + groups.get(key).length + ")";
       categorySelect.appendChild(option);
     }
     categorySelect.value = active;
@@ -7331,7 +7767,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     itemSelect.dataset.key = "disp";
     itemSelect.setAttribute("aria-label", t("editor.dispPickItem"));
     const fillItems = () => {
-      const ids = (groups.get(categorySelect.value) || []).slice().sort((a, b) => a - b);
+      const ids = (groups.get(categorySelect.value) || []).filter(isVisibleDisp).sort((a, b) => a - b);
       itemSelect.replaceChildren();
       if (!ids.includes(currentId)) {
         const placeholder = document.createElement("option");
@@ -7344,13 +7780,35 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       for (const id of ids) {
         const option = document.createElement("option");
         option.value = String(id);
-        option.textContent = formatDispOptionText(id);
+        const def=tf.definition(id);
+        if (def) option.textContent = tf.displayLabel(id);
+        else option.textContent = formatDispOptionText(id);
+        if(tf.component(id) && !tf.component(currentId) && state.config.ItemList.filter(i=>tf.component(i.disp)).length>=20)
+          {option.disabled=true;option.textContent+=" · "+t("tf.limit");}
         option.selected = id === currentId;
         itemSelect.appendChild(option);
       }
     };
-    fillItems();
-    categorySelect.addEventListener("change", fillItems);
+    refreshDispPicker = () => {
+      for (const option of categorySelect.options) {
+        const key = option.value;
+        option.textContent = ["tf.components","disp.cat.text","disp.cat.album"].includes(key)
+          ? t(key) : t(key) + " (" + groups.get(key).filter(isVisibleDisp).length + ")";
+      }
+      fillItems();
+    };
+    refreshDispPicker();
+    categorySelect.addEventListener("change", () => {
+      const components = categorySelect.value === "tf.components";
+      const classes = row.querySelector(".tf-component-category");
+      if (classes) classes.hidden = !components;
+      itemSelect.hidden = components;
+      fillItems();
+      if (components && !tf.component(currentId)) {
+        itemSelect.value = "261";
+        itemSelect.dispatchEvent(new Event("change"));
+      }
+    });
     row.append(categorySelect, itemSelect);
     return { node: row, input: itemSelect };
   }
@@ -7601,7 +8059,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   }
 
   function rebuildItemEditor() {
+    refreshDispPicker = null;
     dom.itemEditor.innerHTML = "";
+    if(sidebarBrowseMode==="local") checkDisplay(); else warnings.replaceChildren();
     const item = state.config.ItemList[state.selectedIndex];
     if (!item) {
       const tip = document.createElement("div");
@@ -7617,6 +8077,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
     const rotateSingleImage = ROTATE_SINGLE_IMAGE_DISP_IDS.has(currentDisp);
     editorFields.forEach((field) => {
+      if(tf.component(currentDisp) && !["disp","x","y","w","h"].includes(field.key))return;
+      if(field.key==="font" && !usesDisplayFont(item)) return;
+      if(tf.definition(currentDisp) && field.key==="__preview_text__")return;
       if (
         field.key === "hier" &&
         !(IMAGE_DISP_IDS.has(currentDisp) || PHOTO_ALBUM_PREVIEW_DISP_IDS.has(currentDisp))
@@ -7695,6 +8158,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         }
         controlNode = input;
       }
+      if(tf.component(currentDisp) && ["w","h"].includes(field.key)) input.disabled=true;
       const onFieldChange = () => {
         const current = state.config.ItemList[state.selectedIndex];
         if (!current) return;
@@ -7703,11 +8167,23 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
           if (val) state.previewTextOverrides.set(state.selectedIndex, val);
           else state.previewTextOverrides.delete(state.selectedIndex);
         } else if (field.key === "disp") {
-          current[field.key] = toNum(input.value, toNum(current[field.key], 0));
+          const next=toNum(input.value,current.disp);
+          if(tf.component(next) && !tf.component(current.disp)){
+            try {tf.assignSlot(state.config.ItemList,current);} catch(error){alert(error.message);rebuildItemEditor();return;}
+            current.angle=0;
+          } else if(tf.component(current.disp) && !tf.component(next)) {
+            current.item_id="item_"+crypto.randomUUID().slice(0,8);
+          }
+          current.disp=next;
+          if (usesDisplayFont(current)) {
+            const fonts = editorFonts();
+            if (!fonts.has(Number(current.font))) current.font = defaultTextFont(fonts);
+          }
         } else if (field.key === "hier") {
           current[field.key] = toNum(input.value, 0);
         } else if (field.key === "font") {
-          current[field.key] = toNum(input.value, toNum(current[field.key], 0));
+          if (!editorFonts().has(Number(input.value))) { rebuildItemEditor(); return; }
+          current[field.key] = Number(input.value);
         } else if (field.key === "alig") {
           current[field.key] = toNum(input.value, toNum(current[field.key], 0));
         } else if (field.type === "number") {
@@ -7738,11 +8214,13 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       dom.itemEditor.appendChild(wrap);
     });
 
+    mountSettings({root:dom.itemEditor,config:state.config,item,api:divoomStoreJson,deviceId:resolveStoreApiDeviceId(),changed:()=>redrawSettings()});
+    if(tf.component(currentDisp)||tf.album(currentDisp))return;
     const localAssetEditor = buildLocalAssetEditor(item);
     if (localAssetEditor) dom.itemEditor.appendChild(localAssetEditor);
   }
 
-  function getPlaceholderText(disp, item) {
+  function getPlaceholderText(disp, item, allowIdentifier=true) {
     const now = new Date();
     const hour2 = pad2(now.getHours());
     const min2 = pad2(now.getMinutes());
@@ -7932,6 +8410,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       case 241:
         return String(now.getDate());
       default:
+        if (!allowIdentifier) return null;
         return item.item_id ? String(item.item_id) : `DISP_${disp}`;
     }
   }
@@ -8165,6 +8644,25 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     };
   }
 
+  function canPreviewLayer(layer) {
+    const disp=Number(layer.disp);
+    return PHOTO_ALBUM_PREVIEW_DISP_IDS.has(disp) || POINTER_DISP_IDS.has(disp) || (!IMAGE_DISP_IDS.has(disp) && !tf.component(disp) &&
+      !!getPlaceholderText(disp,layer,false));
+  }
+
+  function drawComponentLayer(ctx, layer) {
+    const disp = Number(layer.disp);
+    ctx.save();
+    ctx.globalAlpha *= clamp(toNum(layer.transp,100),0,100)/100;
+    if (PHOTO_ALBUM_PREVIEW_DISP_IDS.has(disp)) drawPhotoAlbumDemoPreview(ctx,layer,disp);
+    else if (POINTER_DISP_IDS.has(disp)) drawPointer(ctx,layer,disp);
+    else if (!IMAGE_DISP_IDS.has(disp) && !tf.component(disp)) {
+      const text=getPlaceholderText(disp,layer,false);
+      if(text) drawTextItem(ctx,layer,disp,text);
+    }
+    ctx.restore();
+  }
+
   function drawTextItem(ctx, item, disp, text) {
     const x = toNum(item.x, 0);
     const y = toNum(item.y, 0);
@@ -8294,6 +8792,19 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     ctx.lineWidth = 2;
     ctx.strokeRect(px + 8, py + 8, pw - 16, ph - 16);
 
+    if(!tf.component(disp)){
+      const scale=state.width/(dom.canvas.clientWidth||state.width);
+      ctx.lineWidth=1.5*scale;
+      ctx.fillStyle="#fff";
+      ctx.strokeStyle="#1268bc";
+      for(const grip of grips({x,y,w,h},scale)){
+        ctx.beginPath();
+        ctx.arc(grip.x,grip.y,4*scale,0,Math.PI*2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
     ctx.restore();
   }
 
@@ -8324,26 +8835,33 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     return { tier, stableIdx };
   }
 
-  function renderWatchface({ selection = true } = {}) {
-    dom.canvas.width = state.width;
-    dom.canvas.height = state.height;
-    drawBackground(watchCtx);
-
-    const list = state.config.ItemList || [];
-    const indexed = list.map((item, idx) => ({ item, idx }));
-    indexed.sort((a, b) => {
+  function paintOrder(list) {
+    return list.map((item, idx) => ({ item, idx })).sort((a, b) => {
       const ka = hierPaintSortKey(a.item, a.idx);
       const kb = hierPaintSortKey(b.item, b.idx);
       if (ka.tier !== kb.tier) return ka.tier - kb.tier;
       return ka.stableIdx - kb.stableIdx;
     });
 
-    for (const { item, idx } of indexed) {
+  }
+
+  function renderWatchface({ selection = true } = {}) {
+    dom.canvas.width = state.width;
+    dom.canvas.height = state.height;
+    drawBackground(watchCtx);
+    const list = state.config.ItemList || [];
+    for (const { item, idx } of paintOrder(list)) {
       const disp = toNum(item.disp, 0);
+      if (!isVisibleDisp(disp)) continue;
       const alpha = clamp(toNum(item.transp, 100) / 100, 0, 1);
       watchCtx.save();
       watchCtx.globalAlpha = alpha;
-      if (POINTER_DISP_IDS.has(disp)) {
+      const setting=tf.lookup(state.config,item);
+      if ((tf.component(disp)||tf.album(disp)) && drawSettingPreview(watchCtx,item,setting,()=>renderWatchface(),drawComponentLayer,canPreviewLayer)) {
+        // Selected catalog image is already drawn.
+      } else if(tf.component(disp)) {
+        drawImagePlaceholder(watchCtx,item,disp,"选择组件");
+      } else if (POINTER_DISP_IDS.has(disp)) {
         if (!drawLocalDispAsset(watchCtx, item, disp)) drawPointer(watchCtx, item, disp);
       } else if (IMAGE_DISP_IDS.has(disp) || item.image_id > 0 || !!item.image_addr) {
         if (!(PHOTO_ALBUM_PREVIEW_DISP_IDS.has(disp) && drawPhotoAlbumDemoPreview(watchCtx, item, disp))) {
@@ -8353,7 +8871,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
           }
         }
       } else {
-        const txt = state.previewTextOverrides.get(idx) || getPlaceholderText(disp, item);
+        const txt = setting?.ItemType === 0 ? setting.ItemValue : state.previewTextOverrides.get(idx) || getPlaceholderText(disp, item);
         drawTextItem(watchCtx, item, disp, txt);
       }
       watchCtx.restore();
@@ -8366,7 +8884,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       state.selectedIndex < list.length
     ) {
       const sel = list[state.selectedIndex];
-      if (sel) {
+      if (sel && isVisibleDisp(sel.disp)) {
         drawCanvasItemSelectionHighlight(watchCtx, sel, toNum(sel.disp, 0));
       }
     }
@@ -8676,7 +9194,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
   function onDupItem() {
     if (state.selectedIndex < 0) return;
     const src = state.config.ItemList[state.selectedIndex];
-    if (!src) return;
+    if (!src || tf.component(src.disp)) return;
     const clone = normalizeItem({ ...src, item_id: `${src.item_id || "item"}_copy` }, state.config.ItemList.length);
     clone.y += 20;
     state.config.ItemList.push(clone);
@@ -8711,7 +9229,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     const idx = state.selectedIndex;
     const list = state.config.ItemList;
     if (idx < 0 || idx >= list.length) return;
-    const target = idx + step;
+    const visible = visibleItems();
+    const target = list.indexOf(visible[visible.indexOf(list[idx]) + step]);
     if (target < 0 || target >= list.length) return;
     const tmp = list[idx];
     list[idx] = list[target];
@@ -8946,10 +9465,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
 
     await ensureBundledStarterWatchfaceIfLibraryEmpty();
 
-    const lastId = getLastActiveId();
-    const rec = lastId ? getWatchface(lastId) : null;
+    const rec = preferredLocalRecord(getLastActiveId());
     if (rec) {
-      activeLocalWatchfaceId = lastId;
+      activeLocalWatchfaceId = rec.id;
       await restoreWorkspaceFromRecord(rec);
       namingPromptDismissed = true;
     } else {

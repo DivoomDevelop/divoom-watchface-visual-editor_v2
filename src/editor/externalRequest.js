@@ -40,6 +40,10 @@ export function writeExternalRequest(config, url, seconds) {
   config.RequestUrlAddr = url;
   config.RequestTime = seconds;
   const apps = Array.isArray(config.AppList) ? [...config.AppList] : [];
+  if (apps.length === 1 && Array.isArray(apps[0]?.ItemList)) {
+    config.AppList = [{...apps[0],UrlInfo:url,UpdateTime:url ? seconds : 0}];
+    return;
+  }
   const index = apps.findIndex(isExternalRequestApp);
   if (url) {
     const app = {
