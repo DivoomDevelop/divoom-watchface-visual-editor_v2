@@ -2,6 +2,7 @@ import {
   createExternalRequestFields, externalRequestSnapshot, isRequestInterval, isRequestUrl, patchExternalRequestFields,
   readExternalRequest, writeExternalRequest, DEFAULT_REQUEST_INTERVAL
 } from "./externalRequest.js";
+import { clockPreviews, customAppPreview } from "./clockPreviews.js";
 import { APP_BUILD_NUMBER } from "./appVersion.js";
 import { wireDesktopUpdateUi } from "./desktopUpdateUi.js";
 import { setTemplateThumbnail } from "./templateThumbnail.js";
@@ -2134,6 +2135,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     lanShareNote: byId("lan-share-note"),
     lanSharePreviewField: byId("lan-share-preview-field"),
     lanSharePreviewLabel: byId("lan-share-preview-label"),
+    lanPreviewReset: byId("lan-preview-reset"),
+    lanPreviewResetField: byId("lan-preview-reset-field"),
     lanSharePreview: byId("lan-share-preview"),
     lanSharePreviewNote: byId("lan-share-preview-note"),
     lanShareMessageField: byId("lan-share-message-field"),
@@ -2934,6 +2937,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     setNodeText(dom.lanSharePublicLabel, t("lan.share.checkbox"));
     setNodeText(dom.lanShareMessageLabel, t("lan.share.message"));
     setNodeText(dom.lanSharePreviewLabel, t("lan.share.preview"));
+    setNodeText(byId("lan-preview-reset-label"), t("lan.share.previewReset"));
     setNodeText(dom.lanReviewTitle, t("lan.review.title"));
     setNodeText(dom.lanReviewClockLabel, t("lan.review.clock"));
     setNodeText(dom.lanReviewStatusLabel, t("lan.review.status"));
@@ -3399,7 +3403,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     const dirty = getLanDirtySnapshot() !== lanBaselineSignature;
     const request = externalRequestSnapshot(state.config);
     const requestPending = request !== null && request !== syncedExternalRequests[resolveSelectedLanDeviceId()];
-    if (applyBtn) applyBtn.disabled = !hasClockId || (!dirty && !revising && !requestPending);
+    // The preview picker is inside the submission dialog, so a cover-only edit starts here.
+    if (applyBtn) applyBtn.disabled = !hasClockId || (!isReviewClockId(state.config.ClockId) && !dirty && !revising && !requestPending);
     if (createBtn) createBtn.disabled = hasClockId;
     if (showClockBtn) {
       showClockBtn.hidden = !hasClockId;
@@ -5943,25 +5948,32 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     }
   }
 
-  async function renderLanPreview(source, { automatic = false } = {}) {
-    const width = source.naturalWidth || source.width;
-    const height = source.naturalHeight || source.height;
-    const size = automatic ? 500 : Math.min(width, 500);
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = size;
-    const context = canvas.getContext("2d", { alpha: false });
-    const scale = size / Math.max(width, height);
-    context.fillStyle = "#141c2b";
-    context.fillRect(0, 0, size, size);
-    context.imageSmoothingQuality = "high";
-    context.drawImage(source, (size - width * scale) / 2, (size - height * scale) / 2, width * scale, height * scale);
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 1));
-    if (!blob) throw new Error("Preview encoding failed");
-    const data = new Uint8Array(await blob.arrayBuffer());
-    return [{ name: "preview/app.jpg", data }, { name: "preview/device.jpg", data }];
+  async function loadCurrentAppPreview(view) {
+    const data = await divoomStoreJson("Device/GetClockInfoV3", {
+      DeviceId: view.deviceId, ClockId: view.clockId, ParentItemId: 0, ParentClockId: 0
+    });
+    if (Number(data.ClockId) !== view.clockId) throw new Error("Clock mismatch");
+    const path = data.AppImageUrl;
+    if (!path || path === data.DeviceImageUrl || path === data.DevicePreviewImageUrl) return null;
+    if (!isServerWatchfaceAsset(path)) throw new Error("Invalid app preview address");
+    const url = resolveCdnFetchUrl(path, { origin: location.origin, useProxy: shouldUseLanProxyTunnel() });
+    const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error("App preview download failed");
+    return res.blob();
   }
 
-  async function renderLanPreviewFromWatchface() {
+  async function renderLanPreviewFromWatchface(file) {
+    let custom = null;
+    if (file) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const mime = inferImageMimeFromBuffer(bytes);
+      const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+      try {
+        custom = await customAppPreview(await loadImageByObjectUrl(url), bytes, mime);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
     const snapshot = document.createElement("canvas");
     snapshot.width = state.width;
     snapshot.height = state.height;
@@ -5971,7 +5983,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     } finally {
       renderWatchface();
     }
-    return renderLanPreview(snapshot, { automatic: true });
+    return clockPreviews(snapshot, custom);
   }
 
   async function resolveLanMultipartDialSecondPart(leafMap, { includeBackground = true, preview = null, knownIssues = [] } = {}) {
@@ -6436,7 +6448,10 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     const { checking, preparing, support, mode, supportsPreview } = lanSubmission;
     const requiresMessage = mode === "review" || (support && dom.lanSharePublic.checked);
     dom.lanSharePreviewField.hidden = !supportsPreview;
-    setNodeText(dom.lanSharePreviewNote, t(mode === "review" ? "lan.share.previewKeep" : "lan.share.previewAuto"));
+    dom.lanPreviewResetField.hidden = !supportsPreview || !lanSubmission.hasCloudPreview;
+    dom.lanPreviewReset.disabled = preparing || Boolean(dom.lanSharePreview.files?.length);
+    dom.lanSharePreview.disabled = preparing || dom.lanPreviewReset.checked;
+    setNodeText(dom.lanSharePreviewNote, t(!lanSubmission.hasCloudPreview || dom.lanPreviewReset.checked ? "lan.share.previewAuto" : "lan.share.previewKeep"));
     dom.lanSharePublic.disabled = checking || preparing || !support;
     dom.lanShareMessageField.hidden = !requiresMessage;
     dom.lanShareMessage.setAttribute("aria-required", String(requiresMessage));
@@ -6460,7 +6475,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       return;
     }
     const view = {
-      mode: revision ? "review" : "create",
+      mode: revision ? (revision.watchface?.Status > 0 ? "review" : "update") : "create",
+      hasCloudPreview: Boolean(revision?.watchface),
       deviceId: resolveSelectedLanDeviceId(),
       clockId: toNum(state.config.ClockId, 0),
       localId: activeLocalWatchfaceId,
@@ -6473,6 +6489,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     dom.lanSharePublic.checked = revision?.watchface?.Status > 0;
     dom.lanShareMessage.value = "";
     dom.lanSharePreview.value = "";
+    dom.lanPreviewReset.checked = false;
     dom.lanShareError.hidden = true;
     dom.lanShareMessage.removeAttribute("aria-invalid");
     setNodeText(dom.lanCreateTitle, t(revision ? "lan.share.resubmitTitle" : "lan.dialog.confirmCreateTitle"));
@@ -6511,21 +6528,17 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       return showError(key, dom.lanShareMessage);
     }
     let preview = null;
-    const file = view.supportsPreview ? dom.lanSharePreview.files?.[0] : null;
-    if (file) {
-      const url = URL.createObjectURL(file);
-      try {
-        const image = await loadImageByObjectUrl(url);
-        if (!image || image.naturalWidth !== image.naturalHeight || image.naturalWidth < 1) throw new Error("preview size");
-        preview = await renderLanPreview(image);
-      } catch {
-        return showError("lan.share.previewInvalid", dom.lanSharePreview);
-      } finally {
-        URL.revokeObjectURL(url);
+    if (view.supportsPreview) {
+      let file = dom.lanSharePreview.files?.[0];
+      if (!file && view.hasCloudPreview && !dom.lanPreviewReset.checked) {
+        try {
+          file = await loadCurrentAppPreview(view);
+        } catch {
+          return showError("lan.share.previewReadFailed", dom.lanSharePreview);
+        }
       }
-    } else if (view.supportsPreview && view.mode === "create") {
       try {
-        preview = await renderLanPreviewFromWatchface();
+        preview = await renderLanPreviewFromWatchface(file);
       } catch {
         return showError("lan.share.previewInvalid", dom.lanSharePreview);
       }
@@ -6717,8 +6730,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     }
     if (deviceId !== resolveSelectedLanDeviceId() || clockId !== toNum(state.config.ClockId, 0) ||
         localId !== activeLocalWatchfaceId) return;
-    if (watchface?.Status > 0) return openLanSubmissionDialog({ watchface });
-    return onLanApplyWatchfaceConfigClick();
+    return openLanSubmissionDialog({ watchface });
   }
 
   async function openLanReviewHistory() {
@@ -7187,6 +7199,9 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
           const caps=await divoomJson("Device/GetLanCapabilities");
           if(!caps.SupportsLocalOnlyClock) throw Error("此固件不支持仅本地保存。");
           const submission={fields:{LocalOnly:true}};
+          if (caps.SupportsClockPreview && !state.config.ClockId) {
+            submission.preview = await renderLanPreviewFromWatchface();
+          }
           if(deviceId!==resolveSelectedLanDeviceId()) return;
           if(state.config.ClockId>0) await onLanApplyWatchfaceConfigClick(submission);
           else await lanSubmitDeviceCreateWithName(resolveLanDeviceCreateClockName(),submission);
@@ -7239,6 +7254,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     dom.lanReviewDialog?.addEventListener("close", () => { if (!dom.lanReviewDialog.open) lanReviewView = null; });
     dom.lanCreateDialog?.addEventListener("close", () => { if (!dom.lanCreateDialog.open) lanSubmission = null; });
     dom.lanSharePublic?.addEventListener("change", refreshSubmissionOptions);
+    dom.lanSharePreview.addEventListener("change", refreshSubmissionOptions);
+    dom.lanPreviewReset.addEventListener("change", refreshSubmissionOptions);
     for (const field of [dom.lanSharePublic, dom.lanShareMessage, dom.lanSharePreview]) {
       field?.addEventListener("input", () => {
         dom.lanShareError.hidden = true;
@@ -7280,8 +7297,14 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         if (lanSubmission !== view || !dom.lanCreateDialog.open) return;
         refreshSubmissionOptions();
         if (!submission) return;
+        if (view.deviceId !== resolveSelectedLanDeviceId() || view.clockId !== toNum(state.config.ClockId, 0) ||
+            view.localId !== activeLocalWatchfaceId) {
+          setNodeText(dom.lanShareError, t("lan.share.changedTarget"));
+          dom.lanShareError.hidden = false;
+          return;
+        }
         dom.lanCreateDialog.close();
-        if (view.mode === "review") void onLanApplyWatchfaceConfigClick(submission);
+        if (view.mode !== "create") void onLanApplyWatchfaceConfigClick(submission);
         else void lanSubmitDeviceCreateWithName(resolveLanDeviceCreateClockName(), submission);
       });
     }
@@ -8407,6 +8430,8 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
         return "Waxing";
       case 241:
         return String(now.getDate());
+      case 343:
+        return `${monEn[now.getMonth()]}-${pad2(now.getDate())}-${weekdayEn[now.getDay()]}`;
       default:
         if (!allowIdentifier) return null;
         return item.item_id ? String(item.item_id) : `DISP_${disp}`;

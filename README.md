@@ -6,13 +6,17 @@
 
 | Platform | Installer |
 | --- | --- |
-| Windows 64-bit | [Download Windows installer (.exe)](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/download/desktop-test-v0.1.6/TimeFrame-Watchface-Editor-0.1.6-win-x64-setup.exe) |
-| Mac — Apple silicon | [Download Apple silicon installer (.dmg)](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/download/desktop-test-v0.1.6/TimeFrame-Watchface-Editor-0.1.6-mac-arm64.dmg) |
-| Mac — Intel | [Download Intel installer (.dmg)](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/download/desktop-test-v0.1.6/TimeFrame-Watchface-Editor-0.1.6-mac-x64.dmg) |
+| Windows 64-bit | [Download Windows installer (.exe)](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/download/desktop-test-v0.1.7/TimeFrame-Watchface-Editor-0.1.7-win-x64-setup.exe) |
+| Mac — Apple silicon | [Download Apple silicon installer (.dmg)](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/download/desktop-test-v0.1.7/TimeFrame-Watchface-Editor-0.1.7-mac-arm64.dmg) |
+| Mac — Intel | [Download Intel installer (.dmg)](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/download/desktop-test-v0.1.7/TimeFrame-Watchface-Editor-0.1.7-mac-x64.dmg) |
 
 All installers include the 17 TimeFrame templates returned by `Device/GetDemoClockList` and their resources for offline use. These are test installers: Windows is unsigned; macOS is ad-hoc signed and not notarized.
 
-[Release notes and all downloads](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/tag/desktop-test-v0.1.6)
+[Release notes and all downloads](https://github.com/DivoomDevelop/divoom-watchface-visual-editor_v2/releases/tag/desktop-test-v0.1.7)
+
+## Watchface previews
+
+The editor generates a 500×500 JPG app cover by default. You can choose a JPG or animated WebP instead. The editor center-crops custom covers to a square and scales them down to at most 500×500 without enlarging smaller images. The 214×342 device preview comes from the full portrait watchface. The 800×1280 background stays separate.
 
 ## Desktop application
 
