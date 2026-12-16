@@ -5943,23 +5943,22 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     }
   }
 
-  async function renderLanPreview(source) {
-    const previews = [];
-    for (const [name, size] of [["preview/app.jpg", 500], ["preview/device.jpg", 60]]) {
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = size;
-      const context = canvas.getContext("2d", { alpha: false });
-      const width = source.naturalWidth || source.width;
-      const height = source.naturalHeight || source.height;
-      const scale = size / Math.max(width, height);
-      context.fillStyle = "#141c2b";
-      context.fillRect(0, 0, size, size);
-      context.drawImage(source, (size - width * scale) / 2, (size - height * scale) / 2, width * scale, height * scale);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
-      if (!blob) throw new Error("Preview encoding failed");
-      previews.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
-    }
-    return previews;
+  async function renderLanPreview(source, { automatic = false } = {}) {
+    const width = source.naturalWidth || source.width;
+    const height = source.naturalHeight || source.height;
+    const size = automatic ? 500 : Math.min(width, 500);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    const context = canvas.getContext("2d", { alpha: false });
+    const scale = size / Math.max(width, height);
+    context.fillStyle = "#141c2b";
+    context.fillRect(0, 0, size, size);
+    context.imageSmoothingQuality = "high";
+    context.drawImage(source, (size - width * scale) / 2, (size - height * scale) / 2, width * scale, height * scale);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 1));
+    if (!blob) throw new Error("Preview encoding failed");
+    const data = new Uint8Array(await blob.arrayBuffer());
+    return [{ name: "preview/app.jpg", data }, { name: "preview/device.jpg", data }];
   }
 
   async function renderLanPreviewFromWatchface() {
@@ -5972,7 +5971,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
     } finally {
       renderWatchface();
     }
-    return renderLanPreview(snapshot);
+    return renderLanPreview(snapshot, { automatic: true });
   }
 
   async function resolveLanMultipartDialSecondPart(leafMap, { includeBackground = true, preview = null, knownIssues = [] } = {}) {
@@ -6517,8 +6516,7 @@ const LOCAL_FILE_PICK_MAX_BYTES = 500 * 1024;
       const url = URL.createObjectURL(file);
       try {
         const image = await loadImageByObjectUrl(url);
-        if (!image || image.naturalWidth !== image.naturalHeight ||
-            image.naturalWidth < 1 || image.naturalWidth > 500) throw new Error("preview size");
+        if (!image || image.naturalWidth !== image.naturalHeight || image.naturalWidth < 1) throw new Error("preview size");
         preview = await renderLanPreview(image);
       } catch {
         return showError("lan.share.previewInvalid", dom.lanSharePreview);
